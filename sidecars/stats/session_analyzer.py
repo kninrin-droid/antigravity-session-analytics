@@ -29,8 +29,8 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
     "gemini-2.0-flash": {"input": 0.10, "output": 0.40, "cached": 0.025},
     "gemini-4-argon": {"input": 2.00, "output": 12.00, "cached": 0.20},
     "gemini-4-carbon": {"input": 1.25, "output": 10.00, "cached": 0.125},
-    "gemini-4-hydrogen": {"input": 0.75, "output": 3.75, "cached": 0.075},
-    "gemini-4-neon": {"input": 0.75, "output": 3.75, "cached": 0.075},
+    "gemini-4-hydrogen": {"input": 1.50, "output": 7.50, "cached": 0.075},
+    "gemini-4-neon": {"input": 3.00, "output": 15.00, "cached": 0.15},
     "deepseek": {"input": 0.27, "output": 1.10, "cached": 0.07},
     "claude-sonnet": {"input": 3.00, "output": 15.00, "cached": 0.30},
     "claude-opus": {"input": 5.00, "output": 25.00, "cached": 0.50},
@@ -263,6 +263,90 @@ def _analyze_optimum(
     }
 
 
+def _analyze_cost_trend(token_steps: list[dict[str, Any]]) -> dict[str, Any]:
+    costs = [float(s["cost"]) for s in token_steps]
+    n = len(costs)
+    if n == 0:
+        return {
+            "min_cost": 0.0, "max_cost": 0.0, "range_cost": 0.0,
+            "mean_cost": 0.0, "std_cost": 0.0, "cv_pct": 0.0,
+            "volatility_label": "Chưa có dữ liệu",
+            "slope_per_step": 0.0, "slope_per_10": 0.0,
+            "first_half_avg": 0.0, "second_half_avg": 0.0, "half_change_pct": 0.0,
+            "trend_state": "flat", "trend_label": "Chưa đủ bước",
+            "summary": "Chưa có bước gọi model nào.",
+        }
+
+    min_c = min(costs)
+    max_c = max(costs)
+    range_c = max_c - min_c
+    mean_c = sum(costs) / n
+    var_c = sum((c - mean_c) ** 2 for c in costs) / n
+    std_c = var_c ** 0.5
+    cv_pct = round((std_c / mean_c) * 100.0, 1) if mean_c > 1e-12 else 0.0
+
+    if n < 3:
+        vol_label = "Chưa đủ bước"
+    elif cv_pct < 35.0:
+        vol_label = "Ổn định"
+    elif cv_pct < 75.0:
+        vol_label = "Dao động vừa"
+    else:
+        vol_label = "Dao động mạnh"
+
+    # Linear regression slope (USD per step)
+    if n >= 2:
+        x_mean = (n - 1) / 2.0
+        num = sum((i - x_mean) * (c - mean_c) for i, c in enumerate(costs))
+        den = sum((i - x_mean) ** 2 for i in range(n))
+        slope = num / den if den > 0 else 0.0
+    else:
+        slope = 0.0
+
+    mid = max(1, n // 2)
+    first_avg = sum(costs[:mid]) / mid
+    second_slice = costs[mid:] or costs
+    second_avg = sum(second_slice) / len(second_slice)
+    half_change_pct = round(((second_avg - first_avg) / first_avg) * 100.0, 1) if first_avg > 1e-12 else 0.0
+
+    if n < 4:
+        t_state, t_label = "flat", "Chưa đủ bước"
+    elif half_change_pct >= 25.0 and slope > 0:
+        t_state, t_label = "up_fast", "Tăng nhanh"
+    elif half_change_pct >= 10.0 and slope > 0:
+        t_state, t_label = "up", "Tăng nhẹ"
+    elif half_change_pct <= -15.0 and slope < 0:
+        t_state, t_label = "down", "Đang giảm"
+    else:
+        t_state, t_label = "flat", "Đi ngang"
+
+    sign = "+" if slope >= 0 else "-"
+    pct_sign = "+" if half_change_pct >= 0 else ""
+    summary = (
+        f"Nửa sau so với nửa đầu {pct_sign}{half_change_pct:.0f}% "
+        f"(tốc độ {sign}{_fmt_usd(abs(slope))}/bước); "
+        f"{vol_label.lower()} ({_fmt_usd(min_c)}–{_fmt_usd(max_c)})."
+    )
+
+    return {
+        "min_cost": min_c,
+        "max_cost": max_c,
+        "range_cost": range_c,
+        "mean_cost": mean_c,
+        "std_cost": std_c,
+        "cv_pct": cv_pct,
+        "volatility_label": vol_label,
+        "slope_per_step": slope,
+        "slope_per_10": slope * 10.0,
+        "first_half_avg": first_avg,
+        "second_half_avg": second_avg,
+        "half_change_pct": half_change_pct,
+        "trend_state": t_state,
+        "trend_label": t_label,
+        "summary": summary,
+    }
+
+
 def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[str, Any]:
     lines = transcript_path.read_text(encoding="utf-8", errors="replace").splitlines()
 
@@ -273,6 +357,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
     error_count = 0
     first_ts = 0
     last_ts = 0
+    last_token_ts = 0
     last_model = ""
     prev_dt: dt.datetime | None = None
     prev_ctx = 0
@@ -388,6 +473,8 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         cum_cost += cb["total_cost"]
 
         if total_tok > 0:
+            if ts_sec > last_token_ts:
+                last_token_ts = ts_sec
             total_uncached_in += uncached_in
             total_cached_in += cached_in
             total_out += out_tok
@@ -454,14 +541,17 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
     turns_list = [turns_map[k] for k in sorted(turns_map.keys())]
 
     optimum = _analyze_optimum(token_steps, peak_ctx, cache_hit_pct, user_turn_count)
+    cost_trend = _analyze_cost_trend(token_steps)
 
     return {
         "session_id": session_id,
         "title": title or f"Session {session_id[:8]}",
         "last_prompt": _truncate(last_prompt, 160),
         "primary_model": primary_model,
+        "last_model": last_model or primary_model,
         "first_timestamp": first_ts,
         "last_timestamp": last_ts,
+        "last_step_timestamp": last_token_ts or last_ts,
         "duration_seconds": max(0, last_ts - first_ts) if first_ts and last_ts else 0,
         "user_turn_count": user_turn_count,
         "token_step_count": len(token_steps),
@@ -487,6 +577,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
             "cost_per_turn": total_cost / user_turn_count if user_turn_count > 0 else total_cost,
         },
         "optimum": optimum,
+        "cost_trend": cost_trend,
         "models": models_list,
         "tools": tools_list,
         "turns": turns_list,

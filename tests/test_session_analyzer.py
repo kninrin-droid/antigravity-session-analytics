@@ -82,6 +82,46 @@ class SessionAnalyzerTests(unittest.TestCase):
         self.assertEqual(res["optimum"]["state"], "new")
         self.assertLess(res["optimum"]["score"], 25)
         self.assertEqual(len(res["steps"]), 15)
+        ct = res["cost_trend"]
+        self.assertGreater(ct["slope_per_step"], 0)
+        self.assertGreater(ct["second_half_avg"], ct["first_half_avg"])
+        self.assertGreater(ct["range_cost"], 0)
+        self.assertIn(ct["trend_state"], ("up", "up_fast"))
+
+    def test_hydrogen_last_model_and_timestamp(self) -> None:
+        events = [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "created_at": "2026-11-26T10:00:00Z",
+                "content": "<USER_REQUEST>Test hydrogen</USER_REQUEST>",
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-11-26T10:00:12Z",
+                "input_tokens": 5000,
+                "cache_read_tokens": 20000,
+                "output_tokens": 300,
+            },
+            {
+                "step_index": 2,
+                "type": "GENERIC",
+                "created_at": "2026-11-26T10:00:20Z",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            tp = self._write_transcript(td, events)
+            res = sa.analyze_transcript(tp, "22222222-3333-4444-5555-666666666666")
+
+        self.assertEqual(res["last_model"], "gemini-4-hydrogen-high")
+        self.assertEqual(res["last_timestamp"], int(sa._parse_iso("2026-11-26T10:00:20Z").timestamp()))
+        self.assertEqual(res["last_step_timestamp"], int(sa._parse_iso("2026-11-26T10:00:12Z").timestamp()))
+
+    def test_hydrogen_and_neon_pricing(self) -> None:
+        self.assertEqual(sa._get_pricing("gemini-4-hydrogen-high"), {"input": 1.50, "output": 7.50, "cached": 0.075})
+        self.assertEqual(sa._get_pricing("gemini-4-neon-medium"), {"input": 3.00, "output": 15.00, "cached": 0.15})
 
 
 if __name__ == "__main__":
