@@ -327,6 +327,9 @@
     border-radius: 8px; margin-top: 2px; transition: background .12s ease;
   }
   .step-item { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--green) var(--ca, 0%), transparent); }
+  .step-item.lost { box-shadow: inset 3px 0 0 var(--rose); background: color-mix(in srgb, var(--rose) 7%, transparent); }
+  .chip.ca.lost { color: #fff; background: var(--rose); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rose) 30%, transparent); animation: lostpulse 1.6s ease-in-out infinite; }
+  @keyframes lostpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--rose) 18%, transparent); } }
   .step-item:hover { background: var(--card-hi); }
   .step-item.hl {
     background: color-mix(in srgb, var(--blue) 12%, transparent);
@@ -341,7 +344,7 @@
     padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 700;
   }
   .chip.in { color: var(--blue); background: color-mix(in srgb, var(--blue) var(--a, 11%), transparent); }
-  .chip.ca { color: var(--cyan); background: color-mix(in srgb, var(--cyan) var(--a, 12%), transparent); }
+  .chip.ca { --lime: #10b981; color: color-mix(in srgb, var(--lime) 55%, var(--fg)); background: color-mix(in srgb, var(--lime) var(--a, 12%), transparent); }
   .chip.out { color: var(--purple); background: color-mix(in srgb, var(--purple) var(--a, 11%), transparent); }
   .step-grid { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 4px; margin-top: 5px; }
   .step-grid .chip { justify-content: center; white-space: nowrap; padding: 2px 4px; }
@@ -723,14 +726,15 @@
           ${s.error ? `<div class="err-txt">Lỗi: ${esc(s.error)}</div>` : ''}
         </div>` : '';
         const tIn = Number(s.uncached_input_tokens || 0), tCa = Number(s.cached_tokens || 0), tOut = Number(s.output_tokens || 0);
-        return `<div class="step-item ${isHl ? 'hl' : ''}" data-step="${s.step_index}" style="--ca:${lvl(s.cost, mCo, 0, 90)}">
+        const lost = s.input_tokens > 20000 && s.cache_hit_rate < 30;
+        return `<div class="step-item ${isHl ? 'hl' : ''}${lost ? ' lost' : ''}" data-step="${s.step_index}" style="--ca:${lvl(s.cost, mCo, 0, 90)}">
           <div class="step-top">
             <span class="step-id num">#${s.step_index} <span class="dim" style="font-weight:600">· lượt ${s.turn_index || 1}${s.duration_ms ? ` · ${(s.duration_ms / 1000).toFixed(1)}s` : ''}</span></span>
             <span class="step-cost num">${fmtUsd(s.cost)} <span class="dim" style="font-weight:600">Σ ${fmtUsd(s.cum_cost)}</span></span>
           </div>
           <div class="step-grid num">
             <span class="chip in" style="--a:${lvl(tIn, mIn, 6, 36)}">In ${fmtTok(tIn)}</span>
-            <span class="chip ca" style="--a:${lvl(tCa, mCa, 6, 36)}">Cache ${fmtTok(tCa)} · ${s.cache_hit_rate}%</span>
+            <span class="chip ca${lost ? ' lost' : ''}" style="--a:${(12 + 63 * Math.min(1, Math.max(0, (s.cache_hit_rate - 85) / 15))).toFixed(0)}%"${lost ? ' title="Mất cache: toàn bộ ngữ cảnh bị tính lại giá input mới"' : ''}>${lost ? '❗' : ''}Cache ${fmtTok(tCa)} · ${s.cache_hit_rate}%</span>
             <span class="chip out" style="--a:${lvl(tOut, mOut, 6, 36)}">Out ${fmtTok(tOut)}</span>
           </div>
           <div class="step-meta num">
