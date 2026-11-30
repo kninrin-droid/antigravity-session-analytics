@@ -218,10 +218,21 @@ def _analyze_optimum(
     p_creep = _clamp((delta_u - 4_000) / 36_000, 0.0, 1.0)
     s_ctx = 0.0 if c_curr <= 25_000 else _clamp(c_curr / 50_000, 0.2, 1.0)
     p_econ = s_ctx * (0.55 * p_miss + 0.45 * p_creep)
-    d_eff = (user_turns + 0.25 * max(0, n - user_turns)) if user_turns > 0 else (0.35 * n)
-    p_depth = _clamp((d_eff - 10.0) / 35.0, 0.0, 1.0)
+    p_depth = _clamp((n - 30.0) / 120.0, 0.0, 1.0)
 
-    w_total = 0.45 * p_ctx + 0.35 * p_econ + 0.20 * p_depth
+    ratio = marginal / mean_cost if mean_cost > 0 else 1.0
+    p_cost = s_ctx * _clamp((ratio - 1.3) / 1.2, 0.0, 1.0)
+
+    reset_step = 0
+    p_reset = 0.0
+    for age, s in enumerate(reversed(token_steps[-3:])):
+        if s["input_tokens"] > 30_000 and s["cached_tokens"] < 0.2 * s["input_tokens"]:
+            p_reset = (1.0, 0.7, 0.4)[age]
+            reset_step = s.get("step_index", 0)
+            break
+    p_reset *= s_ctx
+
+    w_total = 0.38 * p_ctx + 0.22 * p_econ + 0.15 * p_cost + 0.12 * p_reset + 0.13 * p_depth
     p_total = max(w_total, p_ctx ** 1.15)
     score = max(0, round(100 * (1.0 - _clamp(p_total, 0.0, 1.0))))
 
@@ -247,7 +258,9 @@ def _analyze_optimum(
     else:
         why.append(f"cache gần đây {recent_cache_pct:.0f}% (+{_fmt_num(delta_u)} tok mới/bước)")
 
-    why.append(f"biên {_fmt_usd(marginal)}/bước vs TB {_fmt_usd(mean_cost)}/bước")
+    if p_reset > 0:
+        why.append(f"vừa mất cache ở bước #{reset_step}")
+    why.append(f"biên {_fmt_usd(marginal)}/bước vs TB {_fmt_usd(mean_cost)}/bước (x{ratio:.1f})")
 
     return {
         "state": state,

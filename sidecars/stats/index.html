@@ -164,6 +164,24 @@
   .opt-reason { margin-top: 5px; font-size: 12px; font-weight: 500; color: var(--dim); line-height: 1.42; }
 
   /* KPI Grid */
+  .kpilist { margin-top: 10px; padding: 4px 10px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  .krow { display: grid; grid-template-columns: 62px auto 1fr; align-items: baseline; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .krow:last-child { border-bottom: 0; }
+  .kl { font-size: 11px; font-weight: 700; color: var(--dim); white-space: nowrap; }
+  .kv { font-size: 16px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; }
+  .ks { font-size: 11px; font-weight: 600; color: var(--dim); text-align: right; line-height: 1.3; }
+  .ks .good { color: var(--green); font-weight: 700; }
+  .kpilist .mini-bar { margin: -2px 0 3px; }
+  .opt-more summary { cursor: pointer; font-size: 11px; font-weight: 700; color: var(--blue); margin-top: 4px; }
+  .opt-more .opt-reason { margin-top: 3px; }
+  .hdr { align-items: center; }
+  .title { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meta-row { margin-top: 4px; gap: 4px 6px; font-size: 11px; }
+  .meta-row .pill { padding: 1px 7px; font-size: 11px; }
+  .kpilist .bar-track { height: 7px; }
+  .trend-fold { margin-top: 8px; }
+  .trend-fold > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; padding: 5px 2px; list-style-position: inside; }
+  .trend-fold .trend-strip { margin-top: 4px; }
   .kpis {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
     margin-top: 10px;
@@ -249,39 +267,51 @@
     margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line);
     font-size: 11.5px; font-weight: 600;
   }
-  .trend-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-  .trend-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 7px; }
+  .trend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .trend-cell {
-    padding: 7px 8px; border-radius: 8px;
+    position: relative; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 8px 9px; border-radius: 10px;
     background: var(--card-hi); border: 1px solid var(--line); min-width: 0;
   }
-  .trend-cell .lbl { font-size: 10.5px; font-weight: 600; color: var(--dim); }
-  .trend-cell .val { font-size: 12px; font-weight: 700; margin-top: 1px; color: var(--fg); }
-  .trend-cell .sub { font-size: 10.5px; font-weight: 600; color: var(--dim); margin-top: 1px; }
+  .trend-cell::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: var(--tc, var(--line)); opacity: .85;
+  }
+  .trend-cell.trend-main {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--tc, var(--dim)) 9%, var(--card-hi)), var(--card-hi));
+    border-color: color-mix(in srgb, var(--tc, var(--line)) 32%, var(--line));
+  }
+  .trend-cell .lbl {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--dim);
+  }
+  .trend-pill {
+    font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 999px;
+    background: color-mix(in srgb, var(--tc, var(--dim)) 16%, transparent);
+    color: var(--tc, var(--dim)); text-transform: none; letter-spacing: 0;
+  }
+  .trend-cell .val { font-size: 12.5px; font-weight: 800; margin-top: 3px; color: var(--fg); letter-spacing: -.01em; line-height: 1.25; }
+  .trend-cell.trend-main .val { color: var(--tc, var(--fg)); }
+  .trend-cell .sub { font-size: 10.5px; font-weight: 600; color: var(--dim); margin-top: 3px; line-height: 1.3; }
 
   @media (max-width: 390px) {
     main { padding: 10px 8px 20px; }
     .kpi { padding: 9px 9px; }
     .box { padding: 10px 10px; }
-    .trend-grid { grid-template-columns: 1fr; gap: 5px; }
-    .trend-cell {
-      display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 8px;
-      padding: 6px 9px;
-    }
-    .trend-cell .lbl { font-size: 11px; }
-    .trend-cell .val { font-size: 12.5px; margin-top: 0; text-align: right; }
-    .trend-cell .sub { grid-column: 1 / -1; font-size: 11px; text-align: right; }
+    .trend-cell { padding: 7px 8px; }
+    .trend-cell .val { font-size: 12px; }
   }
 
   /* Segmented Tabs */
   .tabs {
-    display: flex; flex-wrap: wrap; gap: 3px; margin-top: 12px; padding: 3px;
+    display: flex; flex-wrap: nowrap; gap: 2px; margin-top: 10px; padding: 2px;
     background: var(--card-hi); border: 1px solid var(--line); border-radius: 10px;
   }
   .tab {
-    flex: 1 1 auto; text-align: center;
-    border: 1px solid transparent; border-radius: 7px; padding: 5px 8px;
-    font-size: 12px; font-weight: 600; color: var(--dim); background: transparent; cursor: pointer;
+    flex: 1 1 auto; min-width: 0; text-align: center; white-space: nowrap;
+    border: 1px solid transparent; border-radius: 7px; padding: 4px 4px;
+    font-size: 11px; font-weight: 600; color: var(--dim); background: transparent; cursor: pointer;
     transition: background .15s ease, color .15s ease, box-shadow .15s ease;
   }
   .tab:hover { color: var(--fg); background: transparent; border-color: transparent; }
@@ -296,6 +326,7 @@
     border-bottom: 1px solid var(--line); padding: 8px 6px; cursor: pointer;
     border-radius: 8px; margin-top: 2px; transition: background .12s ease;
   }
+  .step-item { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--green) var(--ca, 0%), transparent); }
   .step-item:hover { background: var(--card-hi); }
   .step-item.hl {
     background: color-mix(in srgb, var(--blue) 12%, transparent);
@@ -309,9 +340,17 @@
     display: inline-flex; align-items: center; gap: 3px;
     padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 700;
   }
-  .chip.in { color: var(--blue); background: color-mix(in srgb, var(--blue) 11%, transparent); }
-  .chip.ca { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 12%, transparent); }
-  .chip.out { color: var(--purple); background: color-mix(in srgb, var(--purple) 11%, transparent); }
+  .chip.in { color: var(--blue); background: color-mix(in srgb, var(--blue) var(--a, 11%), transparent); }
+  .chip.ca { color: var(--cyan); background: color-mix(in srgb, var(--cyan) var(--a, 12%), transparent); }
+  .chip.out { color: var(--purple); background: color-mix(in srgb, var(--purple) var(--a, 11%), transparent); }
+  .step-grid { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 4px; margin-top: 5px; }
+  .step-grid .chip { justify-content: center; white-space: nowrap; padding: 2px 4px; }
+  .tokbar { display: flex; height: 4px; border-radius: 3px; overflow: hidden; margin-top: 6px; background: var(--line); }
+  .tokbar i { display: block; height: 100%; }
+  .tokbar .in { background: var(--blue); } .tokbar .ca { background: var(--cyan); } .tokbar .out { background: var(--purple); }
+  .step-meta .ctx { margin-right: 2px; }
+  .step-meta .up { color: var(--rose); } .step-meta .down { color: var(--green); }
+  .step-meta .tag { padding: 0 6px; font-size: 10.5px; }
   .step-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .tag {
     font-size: 11px; font-weight: 600; padding: 1.5px 7px; border-radius: 6px;
@@ -625,6 +664,7 @@
     URL.revokeObjectURL(a.href);
   }
 
+  let heroOpen = false, trendOpen = false;
   function render() {
     syncThemeContrast();
     if (!report) return;
@@ -661,13 +701,16 @@
 
     let tabBody = '';
     if (activeTab === 'steps') {
+      const mx = k => Math.max(1, ...report.steps.map(x => Number(x[k] || 0)));
+      const mIn = mx('uncached_input_tokens'), mCa = mx('cached_tokens'), mOut = mx('output_tokens'), mCo = mx('cost');
+      const lvl = (v, m, lo, hi) => (lo + (hi - lo) * Math.sqrt(Math.max(0, v) / m)).toFixed(0) + '%';
       const rev = [...report.steps].reverse();
       tabBody = rev.length ? rev.map(s => {
         const isOpen = expandedStep === s.step_index;
         const isHl = highlightStep === s.step_index;
         const deltaStr = s.delta_context >= 0 ? `+${fmtTok(s.delta_context)}` : fmtTok(s.delta_context);
         const toolsHtml = (s.tool_details || []).length
-          ? `<div class="step-tools">${s.tool_details.map(td => `<span class="tag" title="${esc(td.summary)}">${esc(td.name)}</span>`).join('')}</div>` : '';
+          ? Object.values(s.tool_details.reduce((m, td) => { const k = td.name; (m[k] = m[k] || { td, n: 0 }).n++; return m; }, {})).map(({ td, n }) => `<span class="tag" title="${esc(td.name)} — ${esc(td.summary)}">${esc(String(td.name).replace(/^mcp_[^_]+(?:-[^_]+)*_[^_]+(?:-[^_]+)*_/, ''))}${n > 1 ? ` ×${n}` : ''}</span>`).join('') : '';
         const detailHtml = isOpen ? `<div class="step-detail">
           <div class="dim">Hóa đơn bước #${s.step_index} (${esc(s.model)}) · Lượt hỏi #${s.turn_index || 1} · ${fmtTime(s.timestamp)}</div>
           <div class="bill-grid num">
@@ -679,21 +722,22 @@
           ${s.preview ? `<div style="margin-top:5px;color:var(--dim)">"${esc(s.preview)}"</div>` : ''}
           ${s.error ? `<div class="err-txt">Lỗi: ${esc(s.error)}</div>` : ''}
         </div>` : '';
-        return `<div class="step-item ${isHl ? 'hl' : ''}" data-step="${s.step_index}">
+        const tIn = Number(s.uncached_input_tokens || 0), tCa = Number(s.cached_tokens || 0), tOut = Number(s.output_tokens || 0);
+        return `<div class="step-item ${isHl ? 'hl' : ''}" data-step="${s.step_index}" style="--ca:${lvl(s.cost, mCo, 0, 90)}">
           <div class="step-top">
-            <span class="step-id num">#${s.step_index} <span class="dim" style="font-weight:600">· lượt ${s.turn_index || 1}</span></span>
-            <span class="step-cost num">${fmtUsd(s.cost)} <span class="dim" style="font-weight:600">(${fmtUsd(s.cum_cost)})</span></span>
+            <span class="step-id num">#${s.step_index} <span class="dim" style="font-weight:600">· lượt ${s.turn_index || 1}${s.duration_ms ? ` · ${(s.duration_ms / 1000).toFixed(1)}s` : ''}</span></span>
+            <span class="step-cost num">${fmtUsd(s.cost)} <span class="dim" style="font-weight:600">Σ ${fmtUsd(s.cum_cost)}</span></span>
+          </div>
+          <div class="step-grid num">
+            <span class="chip in" style="--a:${lvl(tIn, mIn, 6, 36)}">In ${fmtTok(tIn)}</span>
+            <span class="chip ca" style="--a:${lvl(tCa, mCa, 6, 36)}">Cache ${fmtTok(tCa)} · ${s.cache_hit_rate}%</span>
+            <span class="chip out" style="--a:${lvl(tOut, mOut, 6, 36)}">Out ${fmtTok(tOut)}</span>
           </div>
           <div class="step-meta num">
-            <span class="chip in">In ${fmtTok(s.uncached_input_tokens)}</span>
-            <span class="chip ca">Cache ${fmtTok(s.cached_tokens)} (${s.cache_hit_rate}%)</span>
-            <span class="chip out">Out ${fmtTok(s.output_tokens)}</span>
+            <span class="ctx" title="Ngữ cảnh / thay đổi so với bước trước">Ngữ cảnh ${fmtTok(s.input_tokens)} <span class="${s.delta_context >= 0 ? 'up' : 'down'}">${deltaStr}</span></span>
+            ${toolsHtml}
           </div>
-          <div class="step-meta num">
-            <span>Ngữ cảnh ${fmtTok(s.input_tokens)} (${deltaStr})</span>
-            ${s.duration_ms ? `<span>${(s.duration_ms / 1000).toFixed(1)}s</span>` : ''}
-          </div>
-          ${toolsHtml}${detailHtml}
+          ${detailHtml}
         </div>`;
       }).join('') : '<p class="dim" style="padding:12px 0">Chưa có bước gọi model nào.</p>';
     } else if (activeTab === 'turns') {
@@ -722,19 +766,16 @@
 
     main.innerHTML = `
       <div class="hdr">
-        <div class="hdr-left">
-          <div class="title">${esc(report.title)}</div>
-          <div class="meta-row num">
-            <span class="pill model"><span class="live-dot on"></span>${esc(report.primary_model)}</span>
-            <span class="pill">${esc(report.session_id.slice(0, 8))}</span>
-            <span>${report.user_turn_count} lượt · ${report.token_step_count} bước · ${report.tool_call_count} tool</span>
-            ${report.duration_seconds ? `<span>· ${fmtDur(report.duration_seconds)}</span>` : ''}
-          </div>
-        </div>
+        <div class="title">${esc(report.title)}</div>
         <div class="actions">
           <button id="btnCsv" title="Xuất bảng từng bước ra CSV">CSV</button>
           <button id="btnRef" title="Làm mới ngay">↻</button>
         </div>
+      </div>
+      <div class="meta-row num">
+        <span class="pill model"><span class="live-dot on"></span>${esc(report.primary_model)}</span>
+        <span class="pill" title="Mã phiên">${esc(report.session_id.slice(0, 8))}</span>
+        <span>${report.user_turn_count} lượt · ${report.token_step_count} bước · ${report.tool_call_count} tool${report.duration_seconds ? ` · ${fmtDur(report.duration_seconds)}` : ''}</span>
       </div>
 
       <div id="warmAlert"></div>
@@ -753,92 +794,72 @@
             <span class="opt-badge ${badgeCls}">${esc(opt.label)}</span>
             <span class="dim num" style="font-size:11.5px;font-weight:600">Biên ${fmtUsd(opt.marginal_cost)}/bước</span>
           </div>
-          <div class="opt-reason">${esc(opt.reason)}</div>
+          ${(() => { const parts = String(opt.reason || '').replace(/\.$/, '').split('; '); const rest = parts.slice(1);
+            return `<div class="opt-reason">${esc(parts[0])}.</div>` + (rest.length ? `<details class="opt-more"${heroOpen ? ' open' : ''}><summary>Chi tiết</summary><div class="opt-reason">${rest.map(esc).join('<br>')}</div></details>` : ''); })()}
         </div>
       </div>
 
-      <div class="kpis num">
-        <div class="kpi kpi-cost">
-          <div class="kpi-lbl">Tổng chi phí phiên</div>
-          <div class="kpi-val" style="color:var(--green)">${fmtUsd(t.total_cost)}</div>
-          <div class="kpi-sub"><span class="hi">≈ ${fmtVnd(t.total_cost, rate)}</span> · <span class="good">+${fmtUsd(t.cache_saved)} cache</span></div>
-        </div>
-        <div class="kpi kpi-ctx">
-          <div class="kpi-lbl">Ngữ cảnh (hiện / đỉnh)</div>
-          <div class="kpi-val" style="color:var(--blue)">${fmtTok(t.current_context)}</div>
-          <div class="kpi-sub">Đỉnh ${fmtTok(t.peak_context)} · ${opt.ctx_pct}%/${fmtTok(t.ctx_crit)}</div>
-          <div class="mini-bar"><i style="width:${Math.min(100, opt.ctx_pct || 0)}%;background:${opt.ctx_pct >= 90 ? 'var(--rose)' : opt.ctx_pct >= 75 ? 'var(--amber)' : 'var(--blue)'}"></i></div>
-        </div>
-        <div class="kpi kpi-tok">
-          <div class="kpi-lbl">Tổng Token</div>
-          <div class="kpi-val">${fmtTok(t.total_tokens)}</div>
-          <div class="kpi-sub">Cache <span style="color:var(--cyan);font-weight:700">${t.cache_hit_pct}%</span> · Ra ${fmtTok(t.output_tokens)}</div>
-        </div>
-        <div class="kpi kpi-avg">
-          <div class="kpi-lbl">TB lũy kế${latestStep ? ` (bước #${latestStep.step_index})` : ''}</div>
-          <div class="kpi-val" style="color:var(--amber)">${fmtUsd(latestCumAvg)}</div>
-          <div class="kpi-sub"><span class="hi">≈ ${fmtVnd(latestCumAvg, rate)}</span>/bước · ${fmtUsd(t.cost_per_turn)}/lượt${report.error_count ? ` · <span style="color:var(--rose)">${report.error_count} lỗi</span>` : ''}</div>
-        </div>
-      </div>
-
-      <div class="box">
-        <div class="box-hdr"><span>Cơ cấu chi phí</span><span class="num" style="color:var(--fg)">${fmtUsd(t.total_cost)}</span></div>
-        <div class="bar-track">
+      <div class="kpilist num">
+        <div class="krow"><span class="kl">Chi phí</span><b class="kv" style="color:var(--green)">${fmtUsd(t.total_cost)}</b><span class="ks">≈ ${fmtVnd(t.total_cost, rate)} · <span class="good">+${fmtUsd(t.cache_saved)} cache</span></span></div>
+        <div class="bar-track" style="margin:2px 0 0">
           ${pIn > 0.2 ? `<div class="bar-in" style="width:${pIn.toFixed(1)}%"></div>` : ''}
           ${pCa > 0.2 ? `<div class="bar-cache" style="width:${pCa.toFixed(1)}%"></div>` : ''}
           ${pOut > 0.2 ? `<div class="bar-out" style="width:${pOut.toFixed(1)}%"></div>` : ''}
         </div>
-        <div class="legend num">
-          <span><i class="dot" style="background:var(--blue)"></i>Input mới ${fmtUsd(t.input_cost)} (${Math.round(pIn)}%)</span>
-          <span><i class="dot" style="background:var(--cyan)"></i>Cache ${fmtUsd(t.cache_cost)} (${Math.round(pCa)}%)</span>
-          <span><i class="dot" style="background:var(--purple)"></i>Output ${fmtUsd(t.output_cost)} (${Math.round(pOut)}%)</span>
+        <div class="legend num" style="margin:4px 0 2px;gap:3px 10px;font-size:10.5px">
+          <span><i class="dot" style="background:var(--blue)"></i>Mới ${fmtUsd(t.input_cost)} · ${Math.round(pIn)}%</span>
+          <span><i class="dot" style="background:var(--cyan)"></i>Cache ${fmtUsd(t.cache_cost)} · ${Math.round(pCa)}%</span>
+          <span><i class="dot" style="background:var(--purple)"></i>Out ${fmtUsd(t.output_cost)} · ${Math.round(pOut)}%</span>
         </div>
+        <div class="krow"><span class="kl">Ngữ cảnh</span><b class="kv" style="color:var(--blue)">${fmtTok(t.current_context)}</b><span class="ks">${opt.ctx_pct}% / ${fmtTok(t.ctx_crit)}${t.peak_context > t.current_context ? ` · đỉnh ${fmtTok(t.peak_context)}` : ''}</span></div>
+        <div class="mini-bar"><i style="width:${Math.min(100, opt.ctx_pct || 0)}%;background:${opt.ctx_pct >= 90 ? 'var(--rose)' : opt.ctx_pct >= 75 ? 'var(--amber)' : 'var(--blue)'}"></i></div>
+        <div class="krow"><span class="kl">Token</span><b class="kv">${fmtTok(t.total_tokens)}</b><span class="ks">Cache <span style="color:var(--cyan);font-weight:700">${t.cache_hit_pct}%</span> · Ra ${fmtTok(t.output_tokens)}</span></div>
+        <div class="krow"><span class="kl" title="Trung bình mỗi bước${latestStep ? ` (đến bước #${latestStep.step_index})` : ''}">TB/bước</span><b class="kv" style="color:var(--amber)">${fmtUsd(latestCumAvg)}</b><span class="ks">≈ ${fmtVnd(latestCumAvg, rate)} · ${fmtUsd(t.cost_per_turn)}/lượt${report.error_count ? ` · <span style="color:var(--rose)">${report.error_count} lỗi</span>` : ''}</span></div>
       </div>
 
       <div class="charts-grid">
         <div class="box">
           <div class="chart-hdr">
-            <span class="chart-title">💸 Chi phí từng bước &amp; Lũy kế</span>
+            <span class="chart-title" title="Đường xanh lá đứt: chi phí lũy kế. Đường cam: trung bình lũy kế mỗi bước.">💸 Chi phí từng bước</span>
             <div class="chart-legend num">
               <span><i class="chart-dot" style="background:var(--blue)"></i>Mới</span>
               <span><i class="chart-dot" style="background:var(--cyan)"></i>Cache</span>
               <span><i class="chart-dot" style="background:var(--purple)"></i>Output</span>
-              <span style="color:var(--green)">--- Lũy kế</span>
-              <span style="color:var(--amber);font-weight:700" title="Đường trung bình chi phí lũy kế mỗi bước (cùng trục giá với cột)">— TB lũy kế</span>
+
             </div>
           </div>
           <div class="chart-wrap">${renderStepCostChart(report.steps)}</div>
-          <div class="chart-note">Di chuột xem hóa đơn từng bước · Bấm vào cột để mở chi tiết bước bên dưới (chấm đỏ = bước đắt nhất).</div>
           ${(() => {
             const ct = report.cost_trend;
             if (!ct || !report.token_step_count) return '';
-            const tCls = ct.trend_state === 'up_fast' ? 'opt-new' : ct.trend_state === 'up' ? 'opt-near' : ct.trend_state === 'down' ? 'opt-ok' : 'opt-wait';
+            const tColor = ct.trend_state === 'up_fast' ? 'var(--rose)' : ct.trend_state === 'up' ? 'var(--amber)' : ct.trend_state === 'down' ? 'var(--green)' : 'var(--dim)';
             const arrow = ct.trend_state === 'up_fast' ? '↑' : ct.trend_state === 'up' ? '↗' : ct.trend_state === 'down' ? '↘' : '→';
             const slSign = ct.slope_per_step >= 0 ? '+' : '-';
             const pctSign = ct.half_change_pct >= 0 ? '+' : '';
-            return `<div class="trend-strip num">
-              <div class="trend-head">
-                <span class="opt-badge ${tCls}">${arrow} ${esc(ct.trend_label)} (${pctSign}${ct.half_change_pct}%)</span>
-                <span class="dim">${esc(ct.volatility_label)} · CV ${ct.cv_pct}%</span>
-              </div>
+            return `<details class="trend-fold"${trendOpen ? ' open' : ''}><summary class="num" style="color:${tColor}">${arrow} ${esc(ct.trend_label)} <b>${pctSign}${ct.half_change_pct}%</b> · TB ${fmtUsd(ct.mean_cost)}/bước · ${esc(ct.volatility_label)}</summary><div class="trend-strip num">
               <div class="trend-grid">
-                <div class="trend-cell">
+                <div class="trend-cell trend-main" style="--tc:${tColor}">
+                  <div class="lbl"><span>Xu hướng</span><span class="trend-pill">${pctSign}${ct.half_change_pct}%</span></div>
+                  <div class="val">${arrow} ${esc(ct.trend_label)}</div>
+                  <div class="sub">${esc(ct.volatility_label)} · CV ${ct.cv_pct}%</div>
+                </div>
+                <div class="trend-cell" style="--tc:var(--blue)">
                   <div class="lbl">Tốc độ / bước</div>
                   <div class="val">${slSign}${fmtUsd(Math.abs(ct.slope_per_step))}</div>
                   <div class="sub">${slSign}${fmtVnd(Math.abs(ct.slope_per_10), rate)}/10b</div>
                 </div>
-                <div class="trend-cell">
+                <div class="trend-cell" style="--tc:var(--purple)">
                   <div class="lbl">Biên độ bước</div>
                   <div class="val">${fmtUsd(ct.min_cost)}–${fmtUsd(ct.max_cost)}</div>
-                  <div class="sub">±${fmtUsd(ct.std_cost)} (chênh ${fmtUsd(ct.range_cost)})</div>
+                  <div class="sub">±${fmtUsd(ct.std_cost)} · chênh ${fmtUsd(ct.range_cost)}</div>
                 </div>
-                <div class="trend-cell">
+                <div class="trend-cell" style="--tc:var(--amber)">
                   <div class="lbl">Nửa đầu → sau</div>
                   <div class="val">${fmtUsd(ct.first_half_avg)} → ${fmtUsd(ct.second_half_avg)}</div>
-                  <div class="sub" style="color:var(--fg)">TB ${fmtUsd(ct.mean_cost)}/bước</div>
+                  <div class="sub">TB <span style="color:var(--fg);font-weight:700">${fmtUsd(ct.mean_cost)}</span>/bước</div>
                 </div>
               </div>
-            </div>`;
+            </div></details>`;
           })()}
         </div>
 
@@ -869,6 +890,8 @@
       </footer>
     `;
 
+    main.querySelector('.trend-fold')?.addEventListener('toggle', e => { trendOpen = e.target.open; });
+    main.querySelector('.opt-more')?.addEventListener('toggle', e => { heroOpen = e.target.open; });
     main.querySelector('#btnRef')?.addEventListener('click', () => load(true));
     main.querySelector('#btnCsv')?.addEventListener('click', exportCsv);
     lastWarmHtml = '';
