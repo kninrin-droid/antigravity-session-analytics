@@ -391,6 +391,8 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
     turns_map: dict[int, dict[str, Any]] = {}
     steps: list[dict[str, Any]] = []
     token_steps: list[dict[str, Any]] = []
+    model_steps: list[dict[str, Any]] = []
+    model_steps: list[dict[str, Any]] = []
 
     cum_cost = 0.0
 
@@ -497,24 +499,31 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
             total_cost += cb["total_cost"]
             total_saved += cb["cache_saved"]
 
+        is_model_step = total_tok > 0 or (step_type == "PLANNER_RESPONSE" and bool(raw_model))
+        if is_model_step:
             m = models_map.setdefault(model_used, {
                 "model": model_used, "steps": 0, "input_tokens": 0,
                 "cached_tokens": 0, "output_tokens": 0, "cost": 0.0,
+                "unmetered_steps": 0,
             })
             m["steps"] += 1
-            m["input_tokens"] += total_in
-            m["cached_tokens"] += cached_in
-            m["output_tokens"] += out_tok
-            m["cost"] += cb["total_cost"]
+            if total_tok > 0:
+                m["input_tokens"] += total_in
+                m["cached_tokens"] += cached_in
+                m["output_tokens"] += out_tok
+                m["cost"] += cb["total_cost"]
+            else:
+                m["unmetered_steps"] += 1
 
             if user_turn_count in turns_map:
                 t = turns_map[user_turn_count]
                 t["step_count"] += 1
-                t["input_tokens"] += total_in
-                t["cached_tokens"] += cached_in
-                t["output_tokens"] += out_tok
-                t["cost"] += cb["total_cost"]
                 t["tool_calls"] += len(tool_names)
+                if total_tok > 0:
+                    t["input_tokens"] += total_in
+                    t["cached_tokens"] += cached_in
+                    t["output_tokens"] += out_tok
+                    t["cost"] += cb["total_cost"]
 
         step_obj = {
             "step_index": step_idx,
@@ -523,6 +532,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
             "type": step_type,
             "status": status_str,
             "model": model_used,
+            "has_usage": total_tok > 0,
             "input_tokens": total_in,
             "uncached_input_tokens": uncached_in,
             "cached_tokens": cached_in,
@@ -544,6 +554,8 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         steps.append(step_obj)
         if total_tok > 0:
             token_steps.append(step_obj)
+        if is_model_step:
+            model_steps.append(step_obj)
 
     total_in_all = total_uncached_in + total_cached_in
     total_all = total_in_all + total_out
@@ -568,6 +580,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         "duration_seconds": max(0, last_ts - first_ts) if first_ts and last_ts else 0,
         "user_turn_count": user_turn_count,
         "token_step_count": len(token_steps),
+        "model_step_count": len(model_steps),
         "total_step_count": len(steps),
         "tool_call_count": tool_call_count,
         "error_count": error_count,
@@ -594,7 +607,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         "models": models_list,
         "tools": tools_list,
         "turns": turns_list,
-        "steps": token_steps,
+        "steps": model_steps,
     }
 
 

@@ -119,6 +119,65 @@ class SessionAnalyzerTests(unittest.TestCase):
         self.assertEqual(res["last_timestamp"], int(sa._parse_iso("2026-11-26T10:00:20Z").timestamp()))
         self.assertEqual(res["last_step_timestamp"], int(sa._parse_iso("2026-11-26T10:00:12Z").timestamp()))
 
+    def test_unmetered_executor_model_steps_recorded(self) -> None:
+        events = [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "created_at": "2026-12-02T10:00:00Z",
+                "content": "<USER_REQUEST>Fix bugs</USER_REQUEST>",
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-neon-medium",
+                "created_at": "2026-12-02T10:00:05Z",
+                "input_tokens": 20000,
+                "cache_read_tokens": 10000,
+                "output_tokens": 500,
+                "tool_calls": [{"name": "exit_plan_mode", "args": {}}],
+            },
+            {
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "model": "custom-group-hermes",
+                "created_at": "2026-12-02T10:00:10Z",
+                "tool_calls": [{"name": "read_file", "args": {"Path": "a.py"}}],
+            },
+            {
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "model": "custom-group-hermes",
+                "created_at": "2026-12-02T10:00:15Z",
+                "tool_calls": [{"name": "apply_edits", "args": {}}, {"name": "run_checks", "args": {}}],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            tp = self._write_transcript(td, events)
+            res = sa.analyze_transcript(tp, "33333333-4444-5555-6666-777777777777")
+
+        # Bước Hermes không có token vẫn được ghi nhận nhưng không làm méo chi phí/ngữ cảnh
+        self.assertEqual(res["token_step_count"], 1)
+        self.assertEqual(res["model_step_count"], 3)
+        self.assertEqual(len(res["steps"]), 3)
+        self.assertEqual([s["has_usage"] for s in res["steps"]], [True, False, False])
+
+        models = {m["model"]: m for m in res["models"]}
+        self.assertEqual(models["gemini-4-neon-medium"]["steps"], 1)
+        self.assertEqual(models["gemini-4-neon-medium"]["unmetered_steps"], 0)
+        self.assertEqual(models["custom-group-hermes"]["steps"], 2)
+        self.assertEqual(models["custom-group-hermes"]["unmetered_steps"], 2)
+        self.assertEqual(models["custom-group-hermes"]["cost"], 0.0)
+
+        turn = res["turns"][0]
+        self.assertEqual(turn["step_count"], 3)
+        self.assertEqual(turn["tool_calls"], 4)
+        self.assertEqual(turn["output_tokens"], 500)
+
+        neon_only = sa._step_cost_breakdown("gemini-4-neon-medium", 20000, 10000, 500)
+        self.assertAlmostEqual(res["totals"]["total_cost"], neon_only["total_cost"])
+        self.assertAlmostEqual(res["optimum"]["mean_cost"], neon_only["total_cost"])
+
     def test_hydrogen_and_neon_pricing(self) -> None:
         self.assertEqual(sa._get_pricing("gemini-4-hydrogen-high"), {"input": 1.50, "output": 7.50, "cached": 0.075})
         self.assertEqual(sa._get_pricing("gemini-4-neon-medium"), {"input": 3.00, "output": 15.00, "cached": 0.15})

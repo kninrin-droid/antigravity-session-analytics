@@ -344,7 +344,8 @@
     padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 700;
   }
   .chip.in { color: var(--blue); background: color-mix(in srgb, var(--blue) var(--a, 11%), transparent); }
-  .chip.ca { --lime: #10b981; color: color-mix(in srgb, var(--lime) 55%, var(--fg)); background: color-mix(in srgb, var(--lime) var(--a, 12%), transparent); }
+  /* --h: 0 (đỏ) → 120 (xanh lá) theo tỉ lệ trúng cache 60%→100% */
+  .chip.ca { --c: hsl(var(--h, 120) 75% 42%); color: color-mix(in srgb, var(--c) 65%, var(--fg)); background: color-mix(in srgb, var(--c) 25%, transparent); }
   .chip.out { color: var(--purple); background: color-mix(in srgb, var(--purple) var(--a, 11%), transparent); }
   .step-grid { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 4px; margin-top: 5px; }
   .step-grid .chip { justify-content: center; white-space: nowrap; padding: 2px 4px; }
@@ -459,8 +460,10 @@
 
   function getWarmProfile(rep) {
     if (!rep) return null;
-    const model = String(rep.last_model || rep.primary_model || '');
-    return WARM_PROFILES.find(p => p.re.test(model)) || null;
+    // Executor (vd. Hermes) không giữ cache như Orchestrator, nên nếu model cuối không khớp thì xét model chính.
+    const hit = WARM_PROFILES.find(p => p.re.test(String(rep.last_model || '')));
+    if (hit) return hit;
+    return WARM_PROFILES.find(p => p.re.test(String(rep.primary_model || ''))) || null;
   }
 
   function renderWarmBannerHtml(rep) {
@@ -697,14 +700,17 @@
     const pOut = (t.output_cost / totCostSafe) * 100;
 
     const stepsArr = report.steps || [];
-    const latestStep = stepsArr.length ? stepsArr[stepsArr.length - 1] : null;
-    const latestCumAvg = stepsArr.length
-      ? stepsArr.reduce((acc, s) => acc + Number(s.cost || 0), 0) / stepsArr.length
+    // Bước của model tùy chỉnh (vd. Hermes) không có token usage → chỉ dùng cho danh sách, không vẽ biểu đồ.
+    const billedSteps = stepsArr.filter(s => s.has_usage !== false && Number(s.total_tokens || 0) > 0);
+    const modelStepCount = report.model_step_count || stepsArr.length;
+    const latestStep = billedSteps.length ? billedSteps[billedSteps.length - 1] : null;
+    const latestCumAvg = billedSteps.length
+      ? billedSteps.reduce((acc, s) => acc + Number(s.cost || 0), 0) / billedSteps.length
       : Number(opt.mean_cost || 0);
 
     let tabBody = '';
     if (activeTab === 'steps') {
-      const mx = k => Math.max(1, ...report.steps.map(x => Number(x[k] || 0)));
+      const mx = k => Math.max(1, ...billedSteps.map(x => Number(x[k] || 0)));
       const mIn = mx('uncached_input_tokens'), mCa = mx('cached_tokens'), mOut = mx('output_tokens'), mCo = mx('cost');
       const lvl = (v, m, lo, hi) => (lo + (hi - lo) * Math.sqrt(Math.max(0, v) / m)).toFixed(0) + '%';
       const rev = [...report.steps].reverse();
@@ -714,33 +720,34 @@
         const deltaStr = s.delta_context >= 0 ? `+${fmtTok(s.delta_context)}` : fmtTok(s.delta_context);
         const toolsHtml = (s.tool_details || []).length
           ? Object.values(s.tool_details.reduce((m, td) => { const k = td.name; (m[k] = m[k] || { td, n: 0 }).n++; return m; }, {})).map(({ td, n }) => `<span class="tag" title="${esc(td.name)} — ${esc(td.summary)}">${esc(String(td.name).replace(/^mcp_[^_]+(?:-[^_]+)*_[^_]+(?:-[^_]+)*_/, ''))}${n > 1 ? ` ×${n}` : ''}</span>`).join('') : '';
+        const unmetered = s.has_usage === false || !Number(s.total_tokens || 0);
         const detailHtml = isOpen ? `<div class="step-detail">
           <div class="dim">Hóa đơn bước #${s.step_index} (${esc(s.model)}) · Lượt hỏi #${s.turn_index || 1} · ${fmtTime(s.timestamp)}</div>
-          <div class="bill-grid num">
+          ${unmetered ? `<div class="dim">Model này không trả về số token usage trong transcript.jsonl (thường là model tùy chỉnh / Executor), nên không có chi phí riêng cho bước này.</div>` : `<div class="bill-grid num">
             <div>Input mới<br><b>${fmtTok(s.uncached_input_tokens)}</b> (${fmtUsd(s.input_cost)})</div>
             <div>Cache đọc<br><b>${fmtTok(s.cached_tokens)}</b> (${fmtUsd(s.cache_cost)})</div>
             <div>Output<br><b>${fmtTok(s.output_tokens)}</b> (${fmtUsd(s.output_cost)})</div>
           </div>
-          <div class="dim" style="margin-top:5px">Lũy kế đến bước này: <b style="color:var(--fg)">${fmtUsd(s.cum_cost)}</b> (${fmtVnd(s.cum_cost, rate)}) · Tiết kiệm cache: <b style="color:var(--green)">+${fmtUsd(s.cache_saved)}</b></div>
+          <div class="dim" style="margin-top:5px">Lũy kế đến bước này: <b style="color:var(--fg)">${fmtUsd(s.cum_cost)}</b> (${fmtVnd(s.cum_cost, rate)}) · Tiết kiệm cache: <b style="color:var(--green)">+${fmtUsd(s.cache_saved)}</b></div>`}
           ${s.preview ? `<div style="margin-top:5px;color:var(--dim)">"${esc(s.preview)}"</div>` : ''}
           ${s.error ? `<div class="err-txt">Lỗi: ${esc(s.error)}</div>` : ''}
         </div>` : '';
         const tIn = Number(s.uncached_input_tokens || 0), tCa = Number(s.cached_tokens || 0), tOut = Number(s.output_tokens || 0);
-        const lost = s.input_tokens > 20000 && s.cache_hit_rate < 30;
+        const lost = !unmetered && s.input_tokens > 20000 && s.cache_hit_rate < 30;
         return `<div class="step-item ${isHl ? 'hl' : ''}${lost ? ' lost' : ''}" data-step="${s.step_index}" style="--ca:${lvl(s.cost, mCo, 0, 90)}">
           <div class="step-top">
             <span class="step-id num">#${s.step_index} <span class="dim" style="font-weight:600">· lượt ${s.turn_index || 1}${s.duration_ms ? ` · ${(s.duration_ms / 1000).toFixed(1)}s` : ''}</span></span>
-            <span class="step-cost num">${fmtUsd(s.cost)} <span class="dim" style="font-weight:600">Σ ${fmtUsd(s.cum_cost)}</span></span>
+            <span class="step-cost num">${unmetered ? '<span class="dim" title="Model không trả về token usage trong transcript">—</span>' : `${fmtUsd(s.cost)} <span class="dim" style="font-weight:600">Σ ${fmtUsd(s.cum_cost)}</span>`}</span>
           </div>
-          <div class="step-grid num">
+          ${unmetered ? `<div class="step-meta num"><span class="tag">${esc(s.model)}</span>${toolsHtml}</div>` : `<div class="step-grid num">
             <span class="chip in" style="--a:${lvl(tIn, mIn, 6, 36)}">In ${fmtTok(tIn)}</span>
-            <span class="chip ca${lost ? ' lost' : ''}" style="--a:${(12 + 63 * Math.min(1, Math.max(0, (s.cache_hit_rate - 85) / 15))).toFixed(0)}%"${lost ? ' title="Mất cache: toàn bộ ngữ cảnh bị tính lại giá input mới"' : ''}>${lost ? '❗' : ''}Cache ${fmtTok(tCa)} · ${s.cache_hit_rate}%</span>
+            <span class="chip ca${lost ? ' lost' : ''}" style="--h:${(120 * Math.min(1, Math.max(0, (s.cache_hit_rate - 60) / 40))).toFixed(0)}"${lost ? ' title="Mất cache: toàn bộ ngữ cảnh bị tính lại giá input mới"' : ''}>${lost ? '❗' : ''}Cache ${fmtTok(tCa)} · ${s.cache_hit_rate}%</span>
             <span class="chip out" style="--a:${lvl(tOut, mOut, 6, 36)}">Out ${fmtTok(tOut)}</span>
           </div>
           <div class="step-meta num">
             <span class="ctx" title="Ngữ cảnh / thay đổi so với bước trước">Ngữ cảnh ${fmtTok(s.input_tokens)} <span class="${s.delta_context >= 0 ? 'up' : 'down'}">${deltaStr}</span></span>
             ${toolsHtml}
-          </div>
+          </div>`}
           ${detailHtml}
         </div>`;
       }).join('') : '<p class="dim" style="padding:12px 0">Chưa có bước gọi model nào.</p>';
@@ -754,14 +761,21 @@
           <div class="list-right num" style="color:var(--green)">${fmtUsd(tr.cost)}<div style="color:var(--fg);font-weight:700;font-size:11.5px">${fmtVnd(tr.cost, rate)}</div></div>
         </div>`).join('') : '<p class="dim" style="padding:12px 0">Chưa có lượt hỏi nào.</p>';
     } else {
-      const mHtml = (report.models || []).map(m => `
+      const mHtml = (report.models || []).map(m => {
+        const unmetered = Number(m.unmetered_steps || 0);
+        const noUsage = unmetered > 0 && !m.input_tokens && !m.output_tokens;
+        const sub = noUsage
+          ? `${m.steps} bước · Không có thống kê token từ Antigravity`
+          : `${m.steps} bước · Vào ${fmtTok(m.input_tokens)} (Cache ${fmtTok(m.cached_tokens)}) · Ra ${fmtTok(m.output_tokens)}${unmetered ? ` · +${unmetered} bước không có token` : ''}`;
+        return `
         <div class="list-row">
           <div class="list-main">
             <div class="list-title"><b>${esc(m.model)}</b></div>
-            <div class="list-sub num">${m.steps} bước · Vào ${fmtTok(m.input_tokens)} (Cache ${fmtTok(m.cached_tokens)}) · Ra ${fmtTok(m.output_tokens)}</div>
+            <div class="list-sub num">${sub}</div>
           </div>
-          <div class="list-right num" style="color:var(--green)">${fmtUsd(m.cost)}</div>
-        </div>`).join('');
+          <div class="list-right num" style="color:var(--green)">${noUsage ? '<span class="dim" title="Model tùy chỉnh không trả về token usage">—</span>' : fmtUsd(m.cost)}</div>
+        </div>`;
+      }).join('');
       const tHtml = (report.tools || []).length
         ? `<div class="box-hdr" style="margin-top:12px">Công cụ đã gọi (${report.tool_call_count})</div>
            <div class="step-tools">${report.tools.map(tl => `<span class="tag">${esc(tl.name)} ×${tl.count}</span>`).join('')}</div>` : '';
@@ -779,7 +793,7 @@
       <div class="meta-row num">
         <span class="pill model"><span class="live-dot on"></span>${esc(report.primary_model)}</span>
         <span class="pill" title="Mã phiên">${esc(report.session_id.slice(0, 8))}</span>
-        <span>${report.user_turn_count} lượt · ${report.token_step_count} bước · ${report.tool_call_count} tool${report.duration_seconds ? ` · ${fmtDur(report.duration_seconds)}` : ''}</span>
+        <span>${report.user_turn_count} lượt · ${modelStepCount} bước · ${report.tool_call_count} tool${report.duration_seconds ? ` · ${fmtDur(report.duration_seconds)}` : ''}</span>
       </div>
 
       <div id="warmAlert"></div>
@@ -832,7 +846,7 @@
 
             </div>
           </div>
-          <div class="chart-wrap">${renderStepCostChart(report.steps)}</div>
+          <div class="chart-wrap">${renderStepCostChart(billedSteps)}</div>
           ${(() => {
             const ct = report.cost_trend;
             if (!ct || !report.token_step_count) return '';
@@ -876,13 +890,13 @@
               <span><i class="chart-dot" style="background:var(--purple)"></i>Out</span>
             </div>
           </div>
-          <div class="chart-wrap">${renderStepContextChart(report.steps, t.ctx_crit)}</div>
+          <div class="chart-wrap">${renderStepContextChart(billedSteps, t.ctx_crit)}</div>
           <div class="chart-note">Vạch đứt 150K / 200K cảnh báo khi ngữ cảnh phình to làm chậm &amp; tăng chi phí mỗi lượt.</div>
         </div>
       </div>
 
       <div class="tabs">
-        <button class="tab ${activeTab === 'steps' ? 'active' : ''}" data-tab="steps">Từng bước (${report.token_step_count})</button>
+        <button class="tab ${activeTab === 'steps' ? 'active' : ''}" data-tab="steps">Từng bước (${modelStepCount})</button>
         <button class="tab ${activeTab === 'turns' ? 'active' : ''}" data-tab="turns">Lượt hỏi (${report.user_turn_count})</button>
         <button class="tab ${activeTab === 'models' ? 'active' : ''}" data-tab="models">Model & Tool</button>
       </div>
@@ -911,11 +925,11 @@
       render();
     }));
     let runSum = 0;
-    const stepMap = new Map((report.steps || []).map((s, i) => {
+    const stepMap = new Map(billedSteps.map((s, i) => {
       runSum += Number(s.cost || 0);
       return [s.step_index, { ...s, _avg_so_far: runSum / (i + 1) }];
     }));
-    const topCost = Math.max(...(report.steps || []).map(s => Number(s.cost || 0)), 0);
+    const topCost = Math.max(...billedSteps.map(s => Number(s.cost || 0)), 0);
     if (tooltipEl) tooltipEl.style.display = 'none';
     main.querySelectorAll('.chart-hit').forEach(el => {
       el.addEventListener('mousemove', e => {
