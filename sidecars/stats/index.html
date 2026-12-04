@@ -539,7 +539,6 @@
     const lblStep = Math.max(1, Math.ceil(n / 5));
     const cumPts = [];
     const avgPts = [];
-    let runCost = 0;
     let lastAvgPt = null;
 
     steps.forEach((s, idx) => {
@@ -568,8 +567,7 @@
       const cyCum = padT + plotH - (Number(s.cum_cost || 0) / maxCum) * plotH;
       cumPts.push(`${cx.toFixed(1)},${cyCum.toFixed(1)}`);
 
-      runCost += Number(s.cost || 0);
-      const avgSoFar = runCost / (idx + 1);
+      const avgSoFar = Number(s._avg_so_far || 0);
       const cyAvg = padT + plotH - Math.min(1, avgSoFar / maxStep) * plotH;
       avgPts.push(`${cx.toFixed(1)},${cyAvg.toFixed(1)}`);
       if (avgSoFar > 0) lastAvgPt = { x: cx, y: cyAvg };
@@ -702,10 +700,19 @@
     const stepsArr = report.steps || [];
     // Bước của model tùy chỉnh (vd. Hermes) không có token usage → chỉ dùng cho danh sách, không vẽ biểu đồ.
     const billedSteps = stepsArr.filter(s => s.has_usage !== false && Number(s.total_tokens || 0) > 0);
+    // Bước dùng giá default (chưa biết giá thật) bị loại khỏi cả tử số lẫn mẫu số → đường TB chạy ngang.
+    let avgCostSum = 0, avgCostCount = 0;
+    billedSteps.forEach(s => {
+      if (!s.is_default_pricing) {
+        avgCostSum += Number(s.cost || 0);
+        avgCostCount += 1;
+      }
+      s._avg_so_far = avgCostCount > 0 ? avgCostSum / avgCostCount : 0;
+    });
     const modelStepCount = report.model_step_count || stepsArr.length;
     const latestStep = billedSteps.length ? billedSteps[billedSteps.length - 1] : null;
     const latestCumAvg = billedSteps.length
-      ? billedSteps.reduce((acc, s) => acc + Number(s.cost || 0), 0) / billedSteps.length
+      ? Number(billedSteps[billedSteps.length - 1]._avg_so_far || 0)
       : Number(opt.mean_cost || 0);
 
     let tabBody = '';
@@ -770,7 +777,7 @@
         return `
         <div class="list-row">
           <div class="list-main">
-            <div class="list-title"><b>${esc(m.model)}</b></div>
+            <div class="list-title"><b>${esc(m.model)}</b>${m.resolved_model ? ` <span class="dim" style="font-weight:600">→ ${esc(m.resolved_model)}</span>` : ''}</div>
             <div class="list-sub num">${sub}</div>
           </div>
           <div class="list-right num" style="color:var(--green)">${noUsage ? '<span class="dim" title="Model tùy chỉnh không trả về token usage">—</span>' : fmtUsd(m.cost)}</div>
@@ -924,11 +931,7 @@
       highlightStep = expandedStep;
       render();
     }));
-    let runSum = 0;
-    const stepMap = new Map(billedSteps.map((s, i) => {
-      runSum += Number(s.cost || 0);
-      return [s.step_index, { ...s, _avg_so_far: runSum / (i + 1) }];
-    }));
+    const stepMap = new Map(billedSteps.map(s => [s.step_index, s]));
     const topCost = Math.max(...billedSteps.map(s => Number(s.cost || 0)), 0);
     if (tooltipEl) tooltipEl.style.display = 'none';
     main.querySelectorAll('.chart-hit').forEach(el => {

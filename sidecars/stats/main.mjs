@@ -76,7 +76,7 @@ async function getSessionReport(conversationId) {
   if (!transcriptPath) {
     return { error: 'no-transcript', session_id: conversationId };
   }
-  const stamp = fileStamp(transcriptPath);
+  const stamp = `${fileStamp(transcriptPath)}|${fileStamp(ANALYZER)}`;
   const cached = cache.get(conversationId);
   if (cached && cached.stamp === stamp) {
     return cached.data;

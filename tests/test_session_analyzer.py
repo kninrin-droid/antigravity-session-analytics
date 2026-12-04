@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -181,6 +182,161 @@ class SessionAnalyzerTests(unittest.TestCase):
     def test_hydrogen_and_neon_pricing(self) -> None:
         self.assertEqual(sa._get_pricing("gemini-4-hydrogen-high"), {"input": 1.50, "output": 7.50, "cached": 0.075})
         self.assertEqual(sa._get_pricing("gemini-4-neon-medium"), {"input": 3.00, "output": 15.00, "cached": 0.15})
+
+    def test_is_default_pricing_flag_on_steps(self) -> None:
+        """Steps priced by the fallback table are flagged so the UI can zero them out."""
+        events = [
+            {"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>Mix models</USER_REQUEST>"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-neon-medium",
+                "input_tokens": 20000,
+                "cache_read_tokens": 10000,
+                "output_tokens": 500,
+            },
+            {
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "model": "custom-group-hermes",
+                "input_tokens": 1000,
+                "cache_read_tokens": 0,
+                "output_tokens": 100,
+            },
+        ]
+        old_magpie = os.environ.get(sa.MAGPIE_DATA_ENV)
+        old_gemini = os.environ.get(sa.GEMINI_DIR_ENV)
+        with tempfile.TemporaryDirectory() as td:
+            os.environ[sa.MAGPIE_DATA_ENV] = str(pathlib.Path(td) / "no-magpie")
+            os.environ[sa.GEMINI_DIR_ENV] = str(pathlib.Path(td) / "no-gemini")
+            sa._INDEX_CACHE["key"] = None
+            sa._INDEX_CACHE["value"] = None
+            try:
+                tp = self._write_transcript(td, events)
+                res = sa.analyze_transcript(tp, "99999999-8888-7777-6666-555555555555")
+            finally:
+                for key, value in ((sa.MAGPIE_DATA_ENV, old_magpie), (sa.GEMINI_DIR_ENV, old_gemini)):
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+                sa._INDEX_CACHE["key"] = None
+                sa._INDEX_CACHE["value"] = None
+
+        flags = {s["model"]: s["is_default_pricing"] for s in res["steps"]}
+        self.assertFalse(flags["gemini-4-neon-medium"])
+        self.assertTrue(flags["custom-group-hermes"])
+        # Total cost still bills every step, including the default-priced one.
+        neon = sa._step_cost_breakdown("gemini-4-neon-medium", 20000, 10000, 500)["total_cost"]
+        default = sa._step_cost_breakdown("custom-group-hermes", 1000, 0, 100)["total_cost"]
+        self.assertGreater(default, 0)
+        self.assertAlmostEqual(res["totals"]["total_cost"], neon + default)
+
+
+class MagpiePricingTests(unittest.TestCase):
+    """Pricing inherited from Magpie's portable data dir (models/providers/usage)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self._tmp.name)
+        self.magpie = root / "magpie" / "data"
+        (self.magpie / "cache").mkdir(parents=True)
+        self.gemini = root / "gemini"
+        (self.gemini / "antigravity").mkdir(parents=True)
+        self._old_env = {k: os.environ.get(k) for k in (sa.MAGPIE_DATA_ENV, sa.GEMINI_DIR_ENV)}
+        os.environ[sa.MAGPIE_DATA_ENV] = str(self.magpie)
+        os.environ[sa.GEMINI_DIR_ENV] = str(self.gemini)
+        self._reset_index()
+
+    def tearDown(self) -> None:
+        for key, value in self._old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self._reset_index()
+        self._tmp.cleanup()
+
+    @staticmethod
+    def _reset_index() -> None:
+        sa._INDEX_CACHE["key"] = None
+        sa._INDEX_CACHE["value"] = None
+
+    def _write_fixtures(self, groups=None, usage_lines=None, custom=None) -> None:
+        catalog = {
+            # Reseller listed first on purpose: the official deepseek price must win.
+            "kitani": {
+                "models": {
+                    "deepseek/deepseek-v4.1-flash-1017": {
+                        "cost": {"input": 0.25, "output": 1.1, "cache_read": 0.006}
+                    }
+                }
+            },
+            "deepseek": {
+                "models": {
+                    "deepseek-v4-flash-vision-exp": {
+                        "cost": {"input": 0.15, "output": 0.6, "cache_read": 0.003},
+                        "canonical_model_id": "deepseek/deepseek-v4.1-flash-1017",
+                    }
+                }
+            },
+            "google": {
+                "models": {
+                    "gemini-4-hydrogen": {"cost": {"input": 1.5, "output": 7.5, "cache_read": 0.075}}
+                }
+            },
+        }
+        (self.magpie / "cache" / "models.json").write_text(json.dumps(catalog), encoding="utf-8")
+        (self.magpie / "providers.json").write_text(json.dumps({"groups": groups or []}), encoding="utf-8")
+        (self.gemini / "antigravity" / "custom_models.json").write_text(
+            json.dumps({"models": custom or []}), encoding="utf-8"
+        )
+        if usage_lines:
+            (self.magpie / "usage.jsonl").write_text(
+                "\n".join(json.dumps(x) for x in usage_lines) + "\n", encoding="utf-8"
+            )
+
+    def test_custom_group_resolves_to_magpie_price(self) -> None:
+        self._write_fixtures(
+            groups=[{"id": "hermes", "pick": "riverai/deepseek-ai/DeepSeek-V4.1-Flash-1017"}],
+            custom=[{"name": "models/group-hermes-high", "externalModelName": "group/hermes"}],
+        )
+        index = sa._magpie_index()
+        self.assertIsNotNone(index)
+        self.assertEqual(
+            sa._resolve_model_alias("custom-group-hermes-high-38584c51f282", index),
+            "riverai/deepseek-ai/deepseek-v4.1-flash-1017",
+        )
+        # Official deepseek price, not the kitani reseller price.
+        self.assertEqual(
+            sa._get_pricing("custom-group-hermes-high-38584c51f282"),
+            {"input": 0.15, "output": 0.6, "cached": 0.003},
+        )
+        self.assertEqual(
+            sa._get_pricing("gemini-4-hydrogen-high"),
+            {"input": 1.5, "output": 7.5, "cached": 0.075},
+        )
+
+    def test_group_falls_back_to_usage_tail(self) -> None:
+        self._write_fixtures(
+            groups=[{"id": "hermes", "members": None}],
+            usage_lines=[
+                {"req": "group/hermes", "provider": "riverai", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"}
+            ],
+            custom=[{"name": "models/group-hermes", "externalModelName": "group/hermes"}],
+        )
+        self.assertEqual(
+            sa._get_pricing("custom-group-hermes"),
+            {"input": 0.15, "output": 0.6, "cached": 0.003},
+        )
+
+    def test_missing_magpie_falls_back_to_builtin(self) -> None:
+        os.environ[sa.MAGPIE_DATA_ENV] = str(self.magpie / "does-not-exist")
+        self._reset_index()
+        self.assertEqual(
+            sa._get_pricing("custom-group-hermes-high-38584c51f282"),
+            sa.MODEL_PRICING["default"],
+        )
 
 
 if __name__ == "__main__":

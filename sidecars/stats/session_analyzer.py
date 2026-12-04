@@ -9,9 +9,11 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import pathlib
 import re
 import sys
+import tempfile
 from typing import Any
 
 USER_REQUEST_RE = re.compile(r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.DOTALL | re.IGNORECASE)
@@ -23,25 +25,14 @@ USD_TO_VND = 25_500
 
 # USD per 1M tokens (input = uncached, output, cached = cache read)
 MODEL_PRICING: dict[str, dict[str, float]] = {
-    "gemini-flash": {"input": 0.75, "output": 3.75, "cached": 0.075},
-    "gemini-3.8-flash": {"input": 0.75, "output": 3.75, "cached": 0.075},
-    "gemini-pro": {"input": 2.00, "output": 12.00, "cached": 0.20},
-    "gemini-2.0-flash": {"input": 0.10, "output": 0.40, "cached": 0.025},
     "gemini-4-argon": {"input": 2.00, "output": 12.00, "cached": 0.20},
     "gemini-4-carbon": {"input": 1.25, "output": 10.00, "cached": 0.125},
     "gemini-4-hydrogen": {"input": 1.50, "output": 7.50, "cached": 0.075},
     "gemini-4-neon": {"input": 3.00, "output": 15.00, "cached": 0.15},
-    "deepseek": {"input": 0.27, "output": 1.10, "cached": 0.07},
     "claude-sonnet": {"input": 3.00, "output": 15.00, "cached": 0.30},
     "claude-opus": {"input": 5.00, "output": 25.00, "cached": 0.50},
-    "claude-haiku": {"input": 0.80, "output": 4.00, "cached": 0.08},
-    "claude-fable": {"input": 5.00, "output": 25.00, "cached": 0.50},
-    "gpt-4o": {"input": 2.50, "output": 10.00, "cached": 1.25},
-    "gpt-4o-mini": {"input": 0.15, "output": 0.60, "cached": 0.075},
-    "gpt-5": {"input": 2.50, "output": 10.00, "cached": 1.25},
-    "o3-mini": {"input": 1.10, "output": 4.40, "cached": 0.55},
-    "o1": {"input": 15.00, "output": 60.00, "cached": 7.50},
-    "default": {"input": 1.00, "output": 5.00, "cached": 0.10},
+    "gpt": {"input": 2.50, "output": 10.00, "cached": 1.25},
+    "default": {"input": 0.12, "output": 0.48, "cached": 0.0024},
 }
 
 
@@ -64,8 +55,257 @@ def _parse_iso(ts: str) -> dt.datetime | None:
         return None
 
 
-def _get_pricing(model_name: str) -> dict[str, float]:
-    low = (model_name or "").lower().strip()
+MAGPIE_DATA_ENV = "MAGPIE_DATA_DIR"
+GEMINI_DIR_ENV = "ANTIGRAVITY_GEMINI_DIR"
+_MAGPIE_CACHE_FILE = "agy-session-analytics-magpie-cache.json"
+# Official vendors first: their price wins over resellers with the same model name.
+_OFFICIAL_PROVIDERS = (
+    "google",
+    "anthropic",
+    "openai",
+    "deepseek",
+    "google-vertex",
+    "xai",
+    "mistral",
+    "cohere",
+    "groq",
+    "zhipu",
+    "moonshot",
+    "alibaba",
+)
+_EFFORT_SUFFIX_RE = re.compile(r"-(high|medium|low|max|minimal|thinking)$", re.I)
+_CUSTOM_HASH_RE = re.compile(r"-[0-9a-f]{8,}$", re.I)
+_INDEX_CACHE: dict[str, Any] = {"key": None, "value": None}
+
+
+def _find_magpie_data_dir() -> pathlib.Path | None:
+    """Locate Magpie's portable data dir (models/providers/usage live there)."""
+    env = os.environ.get(MAGPIE_DATA_ENV)
+    if env:
+        p = pathlib.Path(env)
+        return p if (p / "cache" / "models.json").exists() else None
+    if os.name != "nt":
+        return None
+    drives = [f"{chr(c)}:" for c in range(ord("E"), ord("Z") + 1)] + ["C:", "D:"]
+    for drive in drives:
+        p = pathlib.Path(drive) / "AI Local" / "magpie" / "data"
+        try:
+            if (p / "cache" / "models.json").exists():
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def _get_gemini_dir() -> pathlib.Path:
+    env = os.environ.get(GEMINI_DIR_ENV)
+    if env:
+        return pathlib.Path(env)
+    return pathlib.Path.home() / ".gemini"
+
+
+def _usage_group_map(magpie_dir: pathlib.Path) -> dict[str, str]:
+    """group/<id> -> provider/model, harvested from the tail of usage.jsonl."""
+    out: dict[str, str] = {}
+    path = magpie_dir / "usage.jsonl"
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            f.seek(max(0, size - 65536))
+            chunk = f.read().decode("utf-8", "replace")
+    except OSError:
+        return out
+    for line in chunk.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            entry = json.loads(line)
+        except Exception:
+            continue
+        req = str(entry.get("req") or "").strip().lower()
+        prov = str(entry.get("provider") or "").strip()
+        model = str(entry.get("model") or "").strip()
+        if req and prov and model:
+            out[req] = f"{prov}/{model}"
+    return out
+
+
+def _build_magpie_index(magpie_dir: pathlib.Path, gemini_dir: pathlib.Path) -> dict[str, Any] | None:
+    try:
+        catalog = json.loads((magpie_dir / "cache" / "models.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(catalog, dict):
+        return None
+
+    by_full: dict[str, dict[str, float]] = {}
+    by_name: dict[str, dict[str, float]] = {}
+    order = [p for p in _OFFICIAL_PROVIDERS if p in catalog] + [p for p in catalog if p not in _OFFICIAL_PROVIDERS]
+    for prov_id in order:
+        prov = catalog.get(prov_id)
+        if not isinstance(prov, dict):
+            continue
+        models = prov.get("models")
+        if not isinstance(models, dict):
+            continue
+        for mid, info in models.items():
+            if not isinstance(info, dict):
+                continue
+            cost = info.get("cost")
+            if not isinstance(cost, dict):
+                continue
+            try:
+                pricing = {
+                    "input": float(cost["input"]),
+                    "output": float(cost["output"]),
+                    "cached": float(cost.get("cache_read") or 0.0),
+                }
+            except (KeyError, TypeError, ValueError):
+                continue
+            by_full.setdefault(f"{prov_id}/{mid}".lower(), pricing)
+            names = {str(mid).lower(), str(mid).split("/", 1)[-1].lower()}
+            canon = info.get("canonical_model_id")
+            if isinstance(canon, str) and canon:
+                names.add(canon.lower())
+                names.add(canon.split("/", 1)[-1].lower())
+            for name in names:
+                if name:
+                    by_name.setdefault(name, pricing)
+
+    groups: dict[str, str] = {}
+    try:
+        providers = json.loads((magpie_dir / "providers.json").read_text(encoding="utf-8"))
+    except Exception:
+        providers = None
+    raw_groups = providers.get("groups") if isinstance(providers, dict) else None
+    for group in raw_groups if isinstance(raw_groups, list) else []:
+        if not isinstance(group, dict):
+            continue
+        gid = str(group.get("id") or "").strip()
+        if not gid:
+            continue
+        target = group.get("pick")
+        if not target:
+            members = group.get("members")
+            if isinstance(members, list) and members:
+                target = members[0]
+        if isinstance(target, str) and target.strip():
+            groups[f"group/{gid}".lower()] = target.strip()
+    for key, value in _usage_group_map(magpie_dir).items():
+        groups.setdefault(key, value)
+
+    custom: dict[str, str] = {}
+    try:
+        cdata = json.loads((gemini_dir / "antigravity" / "custom_models.json").read_text(encoding="utf-8"))
+    except Exception:
+        cdata = None
+    entries = cdata.get("models") if isinstance(cdata, dict) else cdata
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip().lower()
+        ext = str(entry.get("externalModelName") or "").strip()
+        if not name or not ext:
+            continue
+        custom[name] = ext
+        if name.startswith("models/"):
+            custom[name[len("models/"):]] = ext
+
+    return {"by_full": by_full, "by_name": by_name, "groups": groups, "custom": custom}
+
+
+def _magpie_index() -> dict[str, Any] | None:
+    """Magpie pricing index, rebuilt only when one of its source files changes."""
+    magpie_dir = _find_magpie_data_dir()
+    if magpie_dir is None:
+        return None
+    gemini_dir = _get_gemini_dir()
+    stamps = []
+    for path in (
+        magpie_dir / "cache" / "models.json",
+        magpie_dir / "providers.json",
+        magpie_dir / "usage.jsonl",
+        gemini_dir / "antigravity" / "custom_models.json",
+    ):
+        try:
+            st = path.stat()
+            stamps.append([str(path), st.st_mtime_ns, st.st_size])
+        except OSError:
+            stamps.append([str(path), 0, 0])
+    key = json.dumps(stamps)
+    if _INDEX_CACHE.get("key") == key:
+        return _INDEX_CACHE.get("value")
+
+    cache_file = pathlib.Path(tempfile.gettempdir()) / _MAGPIE_CACHE_FILE
+    index = None
+    try:
+        disk = json.loads(cache_file.read_text(encoding="utf-8"))
+        if disk.get("key") == key and isinstance(disk.get("index"), dict):
+            index = disk["index"]
+    except Exception:
+        index = None
+    if index is None:
+        index = _build_magpie_index(magpie_dir, gemini_dir)
+        if index is not None:
+            try:
+                cache_file.write_text(json.dumps({"key": key, "index": index}, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+    _INDEX_CACHE["key"] = key
+    _INDEX_CACHE["value"] = index
+    return index
+
+
+def _resolve_model_alias(model_name: str, index: dict[str, Any] | None) -> str:
+    """Resolve custom-*/group/* names to the real model Magpie routes to."""
+    if index is None:
+        return ""
+    low = (model_name or "").strip().lower()
+    if not low:
+        return ""
+    groups = index.get("groups") or {}
+    custom = index.get("custom") or {}
+    current = low
+    seen: set[str] = set()
+    for _ in range(4):
+        if current in seen:
+            break
+        seen.add(current)
+        short = current[len("models/"):] if current.startswith("models/") else current
+        target = custom.get(current) or custom.get(short) or groups.get(current) or groups.get(short)
+        if not target and current.startswith("custom-"):
+            stem = _CUSTOM_HASH_RE.sub("", current[len("custom-"):])
+            target = custom.get(stem) or groups.get(stem) or groups.get(f"group/{stem}")
+        if not target:
+            break
+        current = str(target).strip().lower()
+    return "" if current == low else current
+
+
+def _magpie_pricing(model_name: str, index: dict[str, Any] | None) -> dict[str, float] | None:
+    if index is None or not model_name:
+        return None
+    by_full = index.get("by_full") or {}
+    by_name = index.get("by_name") or {}
+    low = model_name.strip().lower()
+    candidates = [low]
+    stripped = _EFFORT_SUFFIX_RE.sub("", low)
+    if stripped != low:
+        candidates.append(stripped)
+    for candidate in list(candidates):
+        parts = candidate.split("/")
+        for i in range(1, len(parts)):
+            candidates.append("/".join(parts[i:]))
+    for candidate in candidates:
+        if candidate in by_full:
+            return by_full[candidate]
+        if candidate in by_name:
+            return by_name[candidate]
+    return None
+
+
+def _builtin_pricing(low: str) -> dict[str, float]:
     if not low:
         return MODEL_PRICING["default"]
     if low in MODEL_PRICING:
@@ -78,17 +318,30 @@ def _get_pricing(model_name: str) -> dict[str, float]:
         return MODEL_PRICING["claude-opus"]
     if "sonnet" in low:
         return MODEL_PRICING["claude-sonnet"]
-    if "haiku" in low:
-        return MODEL_PRICING["claude-haiku"]
-    if "flash" in low:
-        return MODEL_PRICING["gemini-flash"]
-    if "pro" in low and "gemini" in low:
-        return MODEL_PRICING["gemini-pro"]
     return MODEL_PRICING["default"]
 
 
+def _pricing_info(model_name: str) -> tuple[dict[str, float], str, str]:
+    """Return (pricing, source, resolved_model). Magpie data wins over the builtin table."""
+    low = (model_name or "").strip().lower()
+    index = _magpie_index()
+    resolved = _resolve_model_alias(low, index)
+    found = _magpie_pricing(resolved or low, index)
+    if found is None and resolved:
+        found = _magpie_pricing(low, index)
+    if found is not None:
+        return found, "magpie", resolved
+    return _builtin_pricing(low), "builtin", resolved
+
+
+def _get_pricing(model_name: str) -> dict[str, float]:
+    return _pricing_info(model_name)[0]
+
+
 def _step_cost_breakdown(model: str, uncached_in: int, cached_in: int, out_tok: int) -> dict[str, float]:
-    p = _get_pricing(model)
+    p, source, _ = _pricing_info(model)
+    # Fallback "default" price: real cost is unknown, so callers may treat it as 0.
+    is_default = source == "builtin" and p is MODEL_PRICING["default"]
     c_in = (uncached_in / 1_000_000.0) * p["input"]
     c_cache = (cached_in / 1_000_000.0) * p["cached"]
     c_out = (out_tok / 1_000_000.0) * p["output"]
@@ -100,6 +353,7 @@ def _step_cost_breakdown(model: str, uncached_in: int, cached_in: int, out_tok: 
         "output_cost": c_out,
         "total_cost": c_total,
         "cache_saved": c_saved,
+        "is_default_pricing": is_default,
     }
 
 
@@ -483,7 +737,8 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
                 peak_ctx = total_in
 
         cb = _step_cost_breakdown(model_used, uncached_in, cached_in, out_tok) if total_tok > 0 else {
-            "input_cost": 0.0, "cache_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0, "cache_saved": 0.0
+            "input_cost": 0.0, "cache_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0, "cache_saved": 0.0,
+            "is_default_pricing": False,
         }
         cum_cost += cb["total_cost"]
 
@@ -505,6 +760,8 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
                 "model": model_used, "steps": 0, "input_tokens": 0,
                 "cached_tokens": 0, "output_tokens": 0, "cost": 0.0,
                 "unmetered_steps": 0,
+                "resolved_model": _resolve_model_alias(model_used, _magpie_index()),
+                "pricing_source": _pricing_info(model_used)[1],
             })
             m["steps"] += 1
             if total_tok > 0:
@@ -546,6 +803,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
             "cache_cost": cb["cache_cost"],
             "output_cost": cb["output_cost"],
             "cache_saved": cb["cache_saved"],
+            "is_default_pricing": bool(cb.get("is_default_pricing")),
             "cum_cost": cum_cost,
             "tool_details": tool_details,
             "preview": preview,
@@ -585,6 +843,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         "tool_call_count": tool_call_count,
         "error_count": error_count,
         "usd_to_vnd": USD_TO_VND,
+        "pricing_source": models_list[0].get("pricing_source", "builtin") if models_list else "builtin",
         "totals": {
             "input_tokens": total_in_all,
             "uncached_input_tokens": total_uncached_in,
