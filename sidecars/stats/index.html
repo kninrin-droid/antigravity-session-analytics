@@ -327,6 +327,7 @@
     border-radius: 8px; margin-top: 2px; transition: background .12s ease;
   }
   .step-item { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--green) var(--ca, 0%), transparent); }
+  .step-item.sa { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--purple) 65%, transparent); }
   .step-item.lost { box-shadow: inset 3px 0 0 var(--rose); background: color-mix(in srgb, var(--rose) 7%, transparent); }
   .chip.ca.lost { color: #fff; background: var(--rose); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rose) 30%, transparent); animation: lostpulse 1.6s ease-in-out infinite; }
   @keyframes lostpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--rose) 18%, transparent); } }
@@ -360,6 +361,7 @@
     font-size: 11px; font-weight: 600; padding: 1.5px 7px; border-radius: 6px;
     background: var(--card-hi); border: 1px solid var(--line); color: var(--fg);
   }
+  .tag.sa { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 35%, var(--line)); background: color-mix(in srgb, var(--purple) 10%, transparent); }
   .step-detail {
     margin-top: 7px; padding: 8px 9px; border-radius: 8px; font-size: 11.5px; font-weight: 500;
     background: var(--card-hi); border: 1px solid var(--line); line-height: 1.5;
@@ -399,6 +401,7 @@
   let highlightStep = null;
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const stepKey = (s) => s.step_key || String(s.step_index);
 
   function fmtTok(n) {
     n = Number(n || 0);
@@ -460,10 +463,10 @@
 
   function getWarmProfile(rep) {
     if (!rep) return null;
-    // Executor (vd. Hermes) không giữ cache như Orchestrator, nên nếu model cuối không khớp thì xét model chính.
-    const hit = WARM_PROFILES.find(p => p.re.test(String(rep.last_model || '')));
-    if (hit) return hit;
-    return WARM_PROFILES.find(p => p.re.test(String(rep.primary_model || ''))) || null;
+    // Dùng model của bước có token usage cuối cùng: giữ banner khi Executor không có usage chạy xen kẽ,
+    // nhưng ẩn ngay nếu người dùng đổi sang model khác (vd. Claude / Argon).
+    const model = String(rep.last_token_model || rep.last_model || '');
+    return WARM_PROFILES.find(p => p.re.test(model)) || null;
   }
 
   function renderWarmBannerHtml(rep) {
@@ -557,11 +560,11 @@
         curY -= h;
         parts.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" rx="1.2"/>`);
       });
-      if (highlightStep === s.step_index && hasBar) {
+      if (highlightStep === stepKey(s) && hasBar) {
         const totH = padT + plotH - curY;
         parts.push(`<rect x="${(cx - barW / 2 - 1.5).toFixed(1)}" y="${(curY - 1.5).toFixed(1)}" width="${(barW + 3).toFixed(1)}" height="${(totH + 3).toFixed(1)}" rx="2.5" fill="none" stroke="var(--fg)" stroke-width="1.4"/>`);
       }
-      if (topCost > 0 && Number(s.cost || 0) >= topCost - 1e-12) {
+      if (n > 1 && topCost > 0 && Number(s.cost || 0) >= topCost - 1e-12) {
         parts.push(`<circle cx="${cx.toFixed(1)}" cy="${Math.max(padT + 3, curY - 5).toFixed(1)}" r="3.2" fill="var(--rose)"/>`);
       }
       const cyCum = padT + plotH - (Number(s.cum_cost || 0) / maxCum) * plotH;
@@ -575,7 +578,7 @@
       if (idx === 0 || idx === n - 1 || (idx % lblStep === 0 && (n - 1 - idx) >= Math.ceil(lblStep * 0.6))) {
         parts.push(`<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="var(--dim)" font-size="10.5" font-weight="700" class="num">#${s.step_index}</text>`);
       }
-      parts.push(`<rect class="chart-hit" data-step="${s.step_index}" x="${(padL + idx * slotW).toFixed(1)}" y="${padT}" width="${Math.max(4, slotW).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:pointer"/>`);
+      parts.push(`<rect class="chart-hit" data-step="${esc(stepKey(s))}" x="${(padL + idx * slotW).toFixed(1)}" y="${padT}" width="${Math.max(4, slotW).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:pointer"/>`);
     });
 
     if (cumPts.length > 1) {
@@ -583,8 +586,6 @@
     }
     if (avgPts.length > 1 && lastAvgPt) {
       parts.push(`<polyline fill="none" stroke="var(--amber)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${avgPts.join(' ')}" pointer-events="none"/>`);
-    }
-    if (lastAvgPt) {
       parts.push(`<circle cx="${lastAvgPt.x.toFixed(1)}" cy="${lastAvgPt.y.toFixed(1)}" r="3.1" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.1" pointer-events="none"/>`);
     }
     return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">${parts.join('')}</svg>`;
@@ -639,14 +640,14 @@
         curY -= h;
         parts.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" rx="1.2"/>`);
       });
-      if (highlightStep === s.step_index && hasBar) {
+      if (highlightStep === stepKey(s) && hasBar) {
         const totH = padT + plotH - curY;
         parts.push(`<rect x="${(cx - barW / 2 - 1.5).toFixed(1)}" y="${(curY - 1.5).toFixed(1)}" width="${(barW + 3).toFixed(1)}" height="${(totH + 3).toFixed(1)}" rx="2.5" fill="none" stroke="var(--fg)" stroke-width="1.4"/>`);
       }
       if (idx === 0 || idx === n - 1 || (idx % lblStep === 0 && (n - 1 - idx) >= Math.ceil(lblStep * 0.6))) {
         parts.push(`<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="var(--dim)" font-size="10.5" font-weight="700" class="num">#${s.step_index}</text>`);
       }
-      parts.push(`<rect class="chart-hit" data-step="${s.step_index}" x="${(padL + idx * slotW).toFixed(1)}" y="${padT}" width="${Math.max(4, slotW).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:pointer"/>`);
+      parts.push(`<rect class="chart-hit" data-step="${esc(stepKey(s))}" x="${(padL + idx * slotW).toFixed(1)}" y="${padT}" width="${Math.max(4, slotW).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:pointer"/>`);
     });
 
     return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">${parts.join('')}</svg>`;
@@ -654,8 +655,9 @@
 
   function exportCsv() {
     if (!report || !report.steps) return;
-    const head = ['step_index','turn_index','model','input_tokens','uncached_input','cached_tokens','output_tokens','cache_hit_pct','delta_context','cost_usd','cum_cost_usd','tools'];
+    const head = ['scope','step_index','turn_index','model','input_tokens','uncached_input','cached_tokens','output_tokens','cache_hit_pct','delta_context','cost_usd','cum_cost_usd','tools'];
     const rows = report.steps.map(s => [
+      `"${s.is_subagent ? 'subagent:' + (s.subagent_label || s.subagent_id || '') : 'main'}"`,
       s.step_index, s.turn_index, `"${s.model}"`, s.input_tokens, s.uncached_input_tokens,
       s.cached_tokens, s.output_tokens, s.cache_hit_rate, s.delta_context,
       s.cost.toFixed(6), s.cum_cost.toFixed(6), `"${(s.tool_details || []).map(t => t.name).join('; ')}"`
@@ -700,14 +702,19 @@
     const stepsArr = report.steps || [];
     // Bước của model tùy chỉnh (vd. Hermes) không có token usage → chỉ dùng cho danh sách, không vẽ biểu đồ.
     const billedSteps = stepsArr.filter(s => s.has_usage !== false && Number(s.total_tokens || 0) > 0);
-    // Bước dùng giá default (chưa biết giá thật) bị loại khỏi cả tử số lẫn mẫu số → đường TB chạy ngang.
-    let avgCostSum = 0, avgCostCount = 0;
-    billedSteps.forEach(s => {
+    const mainBilledSteps = billedSteps.filter(s => !s.is_subagent);
+    const sa = report.subagents || {};
+    const hasSa = Number(sa.count || 0) > 0;
+    // Bước dùng giá default (chưa biết giá thật) bị loại khỏi TB khi đã có bước biết giá thật;
+    // nếu cả phiên toàn bước default thì vẫn tính TB trên toàn bộ để khớp với tổng Chi phí.
+    let avgCostSum = 0, avgCostCount = 0, allCostSum = 0;
+    billedSteps.forEach((s, i) => {
+      allCostSum += Number(s.cost || 0);
       if (!s.is_default_pricing) {
         avgCostSum += Number(s.cost || 0);
         avgCostCount += 1;
       }
-      s._avg_so_far = avgCostCount > 0 ? avgCostSum / avgCostCount : 0;
+      s._avg_so_far = avgCostCount > 0 ? avgCostSum / avgCostCount : allCostSum / (i + 1);
     });
     const modelStepCount = report.model_step_count || stepsArr.length;
     const latestStep = billedSteps.length ? billedSteps[billedSteps.length - 1] : null;
@@ -722,14 +729,16 @@
       const lvl = (v, m, lo, hi) => (lo + (hi - lo) * Math.sqrt(Math.max(0, v) / m)).toFixed(0) + '%';
       const rev = [...report.steps].reverse();
       tabBody = rev.length ? rev.map(s => {
-        const isOpen = expandedStep === s.step_index;
-        const isHl = highlightStep === s.step_index;
+        const sk = stepKey(s);
+        const isOpen = expandedStep === sk;
+        const isHl = highlightStep === sk;
         const deltaStr = s.delta_context >= 0 ? `+${fmtTok(s.delta_context)}` : fmtTok(s.delta_context);
         const toolsHtml = (s.tool_details || []).length
           ? Object.values(s.tool_details.reduce((m, td) => { const k = td.name; (m[k] = m[k] || { td, n: 0 }).n++; return m; }, {})).map(({ td, n }) => `<span class="tag" title="${esc(td.name)} — ${esc(td.summary)}">${esc(String(td.name).replace(/^mcp_[^_]+(?:-[^_]+)*_[^_]+(?:-[^_]+)*_/, ''))}${n > 1 ? ` ×${n}` : ''}</span>`).join('') : '';
+        const saTag = s.is_subagent ? `<span class="tag sa" title="Subagent ${esc(s.subagent_id || '')}">${esc(s.subagent_label || 'Subagent')}</span>` : '';
         const unmetered = s.has_usage === false || !Number(s.total_tokens || 0);
         const detailHtml = isOpen ? `<div class="step-detail">
-          <div class="dim">Hóa đơn bước #${s.step_index} (${esc(s.model)}) · Lượt hỏi #${s.turn_index || 1} · ${fmtTime(s.timestamp)}</div>
+          <div class="dim">Hóa đơn bước #${s.step_index} (${esc(s.model)})${s.is_subagent ? ` · Subagent: ${esc(s.subagent_label || s.subagent_id)}` : ''} · Lượt hỏi #${s.turn_index || 1} · ${fmtTime(s.timestamp)}</div>
           ${unmetered ? `<div class="dim">Model này không trả về số token usage trong transcript.jsonl (thường là model tùy chỉnh / Executor), nên không có chi phí riêng cho bước này.</div>` : `<div class="bill-grid num">
             <div>Input mới<br><b>${fmtTok(s.uncached_input_tokens)}</b> (${fmtUsd(s.input_cost)})</div>
             <div>Cache đọc<br><b>${fmtTok(s.cached_tokens)}</b> (${fmtUsd(s.cache_cost)})</div>
@@ -741,9 +750,9 @@
         </div>` : '';
         const tIn = Number(s.uncached_input_tokens || 0), tCa = Number(s.cached_tokens || 0), tOut = Number(s.output_tokens || 0);
         const lost = !unmetered && s.input_tokens > 20000 && s.cache_hit_rate < 30;
-        return `<div class="step-item ${isHl ? 'hl' : ''}${lost ? ' lost' : ''}" data-step="${s.step_index}" style="--ca:${lvl(s.cost, mCo, 0, 90)}">
+        return `<div class="step-item ${s.is_subagent ? 'sa ' : ''}${isHl ? 'hl' : ''}${lost ? ' lost' : ''}" data-step="${esc(sk)}" style="--ca:${lvl(s.cost, mCo, 0, 90)}">
           <div class="step-top">
-            <span class="step-id num">#${s.step_index} <span class="dim" style="font-weight:600">· lượt ${s.turn_index || 1}${s.duration_ms ? ` · ${(s.duration_ms / 1000).toFixed(1)}s` : ''}</span></span>
+            <span class="step-id num">#${s.step_index} ${saTag}<span class="dim" style="font-weight:600">· lượt ${s.turn_index || 1}${s.duration_ms ? ` · ${(s.duration_ms / 1000).toFixed(1)}s` : ''}</span></span>
             <span class="step-cost num">${unmetered ? '<span class="dim" title="Model không trả về token usage trong transcript">—</span>' : `${fmtUsd(s.cost)} <span class="dim" style="font-weight:600">Σ ${fmtUsd(s.cum_cost)}</span>`}</span>
           </div>
           ${unmetered ? `<div class="step-meta num"><span class="tag">${esc(s.model)}</span>${toolsHtml}</div>` : `<div class="step-grid num">
@@ -763,7 +772,7 @@
         <div class="list-row">
           <div class="list-main">
             <div class="list-title"><b>Lượt #${tr.turn_index}:</b> ${esc(tr.text || '(Không có nội dung)')}</div>
-            <div class="list-sub num">${tr.step_count} bước · ${tr.tool_calls} tool · Ra ${fmtTok(tr.output_tokens)} · ${fmtTime(tr.timestamp)}</div>
+            <div class="list-sub num">${tr.step_count} bước${tr.subagent_steps ? ` (+${tr.subagent_steps} sub)` : ''} · ${tr.tool_calls} tool · Ra ${fmtTok(tr.output_tokens)} · ${fmtTime(tr.timestamp)}</div>
           </div>
           <div class="list-right num" style="color:var(--green)">${fmtUsd(tr.cost)}<div style="color:var(--fg);font-weight:700;font-size:11.5px">${fmtVnd(tr.cost, rate)}</div></div>
         </div>`).join('') : '<p class="dim" style="padding:12px 0">Chưa có lượt hỏi nào.</p>';
@@ -783,10 +792,19 @@
           <div class="list-right num" style="color:var(--green)">${noUsage ? '<span class="dim" title="Model tùy chỉnh không trả về token usage">—</span>' : fmtUsd(m.cost)}</div>
         </div>`;
       }).join('');
+      const saHtml = hasSa && (sa.items || []).length
+        ? `<div class="box-hdr" style="margin-top:12px">Subagent đã gọi (${sa.count})</div>` + sa.items.map(it => `
+        <div class="list-row">
+          <div class="list-main">
+            <div class="list-title"><b>${esc(it.label)}</b> <span class="dim num" style="font-size:11px">${esc(it.conversation_id.slice(0, 8))}</span></div>
+            <div class="list-sub num">${esc(it.model)} · ${it.steps} bước · ${it.tool_calls} tool · Lượt #${it.turn_index || 1}</div>
+          </div>
+          <div class="list-right num" style="color:var(--purple)">${fmtUsd(it.cost)}<div style="color:var(--fg);font-weight:700;font-size:11.5px">${fmtVnd(it.cost, rate)}</div></div>
+        </div>`).join('') : '';
       const tHtml = (report.tools || []).length
         ? `<div class="box-hdr" style="margin-top:12px">Công cụ đã gọi (${report.tool_call_count})</div>
-           <div class="step-tools">${report.tools.map(tl => `<span class="tag">${esc(tl.name)} ×${tl.count}</span>`).join('')}</div>` : '';
-      tabBody = `<div class="box-hdr" style="margin-top:8px">Model sử dụng</div>${mHtml || '<div class="dim">Chưa có dữ liệu.</div>'}${tHtml}`;
+           <div class="step-tools">${report.tools.map(tl => `<span class="tag" title="${esc(tl.name)} · ${fmtVnd(tl.cost, rate)}">${esc(tl.name)} ×${tl.count} · ${fmtUsd(tl.cost)}</span>`).join('')}</div>` : '';
+      tabBody = `<div class="box-hdr" style="margin-top:8px">Model sử dụng</div>${mHtml || '<div class="dim">Chưa có dữ liệu.</div>'}${saHtml}${tHtml}`;
     }
 
     main.innerHTML = `
@@ -800,7 +818,7 @@
       <div class="meta-row num">
         <span class="pill model"><span class="live-dot on"></span>${esc(report.primary_model)}</span>
         <span class="pill" title="Mã phiên">${esc(report.session_id.slice(0, 8))}</span>
-        <span>${report.user_turn_count} lượt · ${modelStepCount} bước · ${report.tool_call_count} tool${report.duration_seconds ? ` · ${fmtDur(report.duration_seconds)}` : ''}</span>
+        <span>${report.user_turn_count} lượt · ${hasSa ? `${sa.main_step_count}+${sa.step_count} sub · ${sa.main_tool_call_count}+${sa.tool_call_count} tool · ${sa.count} subagent` : `${modelStepCount} bước · ${report.tool_call_count} tool`}${report.duration_seconds ? ` · ${fmtDur(report.duration_seconds)}` : ''}</span>
       </div>
 
       <div id="warmAlert"></div>
@@ -817,7 +835,7 @@
         <div>
           <div class="opt-top">
             <span class="opt-badge ${badgeCls}">${esc(opt.label)}</span>
-            <span class="dim num" style="font-size:11.5px;font-weight:600">Biên ${fmtUsd(opt.marginal_cost)}/bước</span>
+            <span class="dim num" style="font-size:11.5px;font-weight:600" title="${hasSa ? 'Chi phí biên mỗi bước của phiên chính (không gồm subagent)' : 'Chi phí biên mỗi bước gần đây'}">Biên ${fmtUsd(opt.marginal_cost)}/bước${hasSa ? ' (chính)' : ''}</span>
           </div>
           ${(() => { const parts = String(opt.reason || '').replace(/\.$/, '').split('; '); const rest = parts.slice(1);
             return `<div class="opt-reason">${esc(parts[0])}.</div>` + (rest.length ? `<details class="opt-more"${heroOpen ? ' open' : ''}><summary>Chi tiết</summary><div class="opt-reason">${rest.map(esc).join('<br>')}</div></details>` : ''); })()}
@@ -836,10 +854,11 @@
           <span><i class="dot" style="background:var(--cyan)"></i>Cache ${fmtUsd(t.cache_cost)} · ${Math.round(pCa)}%</span>
           <span><i class="dot" style="background:var(--purple)"></i>Out ${fmtUsd(t.output_cost)} · ${Math.round(pOut)}%</span>
         </div>
+        ${hasSa ? `<div class="dim num" style="font-size:10.5px;margin-top:2px">Gồm phiên chính ${fmtUsd(sa.main_cost)} (${sa.main_step_count}b) + ${sa.count} subagent ${fmtUsd(sa.total_cost)} (${sa.step_count}b)</div>` : ''}
         <div class="krow"><span class="kl">Ngữ cảnh</span><b class="kv" style="color:var(--blue)">${fmtTok(t.current_context)}</b><span class="ks">${opt.ctx_pct}% / ${fmtTok(t.ctx_crit)}${t.peak_context > t.current_context ? ` · đỉnh ${fmtTok(t.peak_context)}` : ''}</span></div>
         <div class="mini-bar"><i style="width:${Math.min(100, opt.ctx_pct || 0)}%;background:${opt.ctx_pct >= 90 ? 'var(--rose)' : opt.ctx_pct >= 75 ? 'var(--amber)' : 'var(--blue)'}"></i></div>
         <div class="krow"><span class="kl">Token</span><b class="kv">${fmtTok(t.total_tokens)}</b><span class="ks">Cache <span style="color:var(--cyan);font-weight:700">${t.cache_hit_pct}%</span> · Ra ${fmtTok(t.output_tokens)}</span></div>
-        <div class="krow"><span class="kl" title="Trung bình mỗi bước${latestStep ? ` (đến bước #${latestStep.step_index})` : ''}">TB/bước</span><b class="kv" style="color:var(--amber)">${fmtUsd(latestCumAvg)}</b><span class="ks">≈ ${fmtVnd(latestCumAvg, rate)} · ${fmtUsd(t.cost_per_turn)}/lượt${report.error_count ? ` · <span style="color:var(--rose)">${report.error_count} lỗi</span>` : ''}</span></div>
+        <div class="krow"><span class="kl" title="Trung bình mỗi bước${hasSa ? ' (gồm subagent)' : ''}${latestStep ? ` · đến bước #${latestStep.step_index}` : ''}">TB/bước</span><b class="kv" style="color:var(--amber)">${fmtUsd(latestCumAvg)}</b><span class="ks">≈ ${fmtVnd(latestCumAvg, rate)} · ${fmtUsd(t.cost_per_turn)}/lượt${report.error_count ? ` · <span style="color:var(--rose)">${report.error_count} lỗi</span>` : ''}</span></div>
       </div>
 
       <div class="charts-grid">
@@ -861,7 +880,8 @@
             const arrow = ct.trend_state === 'up_fast' ? '↑' : ct.trend_state === 'up' ? '↗' : ct.trend_state === 'down' ? '↘' : '→';
             const slSign = ct.slope_per_step >= 0 ? '+' : '-';
             const pctSign = ct.half_change_pct >= 0 ? '+' : '';
-            return `<details class="trend-fold"${trendOpen ? ' open' : ''}><summary class="num" style="color:${tColor}">${arrow} ${esc(ct.trend_label)} <b>${pctSign}${ct.half_change_pct}%</b> · TB ${fmtUsd(ct.mean_cost)}/bước · ${esc(ct.volatility_label)}</summary><div class="trend-strip num">
+            const volPart = ct.volatility_label && ct.volatility_label !== ct.trend_label ? ` · ${esc(ct.volatility_label)}` : '';
+            return `<details class="trend-fold"${trendOpen ? ' open' : ''}><summary class="num" style="color:${tColor}">${arrow} ${esc(ct.trend_label)} <b>${pctSign}${ct.half_change_pct}%</b> · TB ${fmtUsd(ct.mean_cost)}/bước${volPart}</summary><div class="trend-strip num">
               <div class="trend-grid">
                 <div class="trend-cell trend-main" style="--tc:${tColor}">
                   <div class="lbl"><span>Xu hướng</span><span class="trend-pill">${pctSign}${ct.half_change_pct}%</span></div>
@@ -897,7 +917,7 @@
               <span><i class="chart-dot" style="background:var(--purple)"></i>Out</span>
             </div>
           </div>
-          <div class="chart-wrap">${renderStepContextChart(billedSteps, t.ctx_crit)}</div>
+          <div class="chart-wrap">${renderStepContextChart(mainBilledSteps, t.ctx_crit)}</div>
           <div class="chart-note">Vạch đứt 150K / 200K cảnh báo khi ngữ cảnh phình to làm chậm &amp; tăng chi phí mỗi lượt.</div>
         </div>
       </div>
@@ -926,24 +946,24 @@
       render();
     }));
     main.querySelectorAll('.step-item').forEach(el => el.addEventListener('click', () => {
-      const idx = Number(el.dataset.step);
+      const idx = el.dataset.step;
       expandedStep = expandedStep === idx ? null : idx;
       highlightStep = expandedStep;
       render();
     }));
-    const stepMap = new Map(billedSteps.map(s => [s.step_index, s]));
+    const stepMap = new Map(billedSteps.map(s => [stepKey(s), s]));
     const topCost = Math.max(...billedSteps.map(s => Number(s.cost || 0)), 0);
     if (tooltipEl) tooltipEl.style.display = 'none';
     main.querySelectorAll('.chart-hit').forEach(el => {
       el.addEventListener('mousemove', e => {
         if (!tooltipEl) return;
-        const s = stepMap.get(Number(el.dataset.step));
+        const s = stepMap.get(el.dataset.step);
         if (!s) return;
         const isTop = topCost > 0 && Number(s.cost || 0) >= topCost - 1e-12;
         const tools = (s.tool_details || []).map(td => td.name).slice(0, 4);
         tooltipEl.innerHTML = `
           <div class="num" style="font-weight:700;padding-bottom:4px;margin-bottom:4px;border-bottom:1px solid var(--line)">
-            Bước #${s.step_index} · Lượt #${s.turn_index || 1}${isTop ? ' 🔥' : ''}
+            ${s.is_subagent ? `Subagent · ${esc(s.subagent_label || 'SA')} #${s.step_index}` : `Bước #${s.step_index}`} · Lượt #${s.turn_index || 1}${isTop ? ' 🔥' : ''}
           </div>
           <div class="dim" style="font-size:10.5px;margin-bottom:4px">${esc(s.model || '-')}</div>
           <div class="tt-row"><span>Chi phí bước:</span><strong class="num" style="color:var(--green)">${fmtUsd(s.cost)} (${fmtVnd(s.cost, rate)})</strong></div>
@@ -967,12 +987,12 @@
       });
       el.addEventListener('click', () => {
         if (tooltipEl) tooltipEl.style.display = 'none';
-        const idx = Number(el.dataset.step);
+        const idx = el.dataset.step;
         activeTab = 'steps';
         expandedStep = idx;
         highlightStep = idx;
         render();
-        const target = main.querySelector(`.step-item[data-step="${idx}"]`);
+        const target = Array.from(main.querySelectorAll('.step-item')).find(n => n.dataset.step === idx);
         if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
     });

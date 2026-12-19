@@ -18,6 +18,14 @@ from typing import Any
 
 USER_REQUEST_RE = re.compile(r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.DOTALL | re.IGNORECASE)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+_CREATED_SUBAGENT_RE = re.compile(
+    r'Created the following subagent:\s*\{[^}]*?"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"',
+    re.I | re.DOTALL,
+)
+_MSG_SENDER_RE = re.compile(
+    r"\[Message\][^\n]*?\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b",
+    re.I,
+)
 
 CTX_WARN = 150_000
 CTX_CRIT = 200_000
@@ -365,6 +373,18 @@ def _extract_user_request(content: Any) -> str:
     return _collapse_ws(m.group(1)) if m else _collapse_ws(raw)
 
 
+def _unquote_arg(val: Any) -> str:
+    s = str(val).strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        try:
+            u = json.loads(s)
+            if isinstance(u, str):
+                return u.strip()
+        except Exception:
+            pass
+    return s
+
+
 def _extract_tool_details(tool_calls: Any) -> list[dict[str, str]]:
     if not isinstance(tool_calls, list):
         return []
@@ -383,20 +403,22 @@ def _extract_tool_details(tool_calls: Any) -> list[dict[str, str]]:
             summary = ""
             if isinstance(raw_args, dict):
                 if raw_args.get("toolSummary"):
-                    summary = str(raw_args["toolSummary"])
+                    summary = _unquote_arg(raw_args["toolSummary"])
                 elif raw_args.get("focus"):
-                    summary = str(raw_args["focus"])
+                    summary = _unquote_arg(raw_args["focus"])
                 elif raw_args.get("Role"):
-                    summary = f"{raw_args.get('TypeName', '')}: {raw_args['Role']}".strip(": ")
+                    tn = _unquote_arg(raw_args.get("TypeName", ""))
+                    summary = f"{tn}: {_unquote_arg(raw_args['Role'])}".strip(": ")
                 elif raw_args.get("Path"):
-                    summary = pathlib.PureWindowsPath(str(raw_args["Path"]).replace("/", "\\")).name or str(raw_args["Path"])
+                    p_str = _unquote_arg(raw_args["Path"])
+                    summary = pathlib.PureWindowsPath(p_str.replace("/", "\\")).name or p_str
                 elif raw_args.get("ToolName"):
-                    srv = raw_args.get("ServerName", "")
-                    summary = f"{srv}.{raw_args['ToolName']}".strip(".")
+                    srv = _unquote_arg(raw_args.get("ServerName", ""))
+                    summary = f"{srv}.{_unquote_arg(raw_args['ToolName'])}".strip(".")
                 elif raw_args.get("query"):
-                    summary = str(raw_args["query"])
+                    summary = _unquote_arg(raw_args["query"])
                 elif raw_args.get("CommandLine"):
-                    summary = _collapse_ws(str(raw_args["CommandLine"]))
+                    summary = _collapse_ws(_unquote_arg(raw_args["CommandLine"]))
             out.append({"name": str(name), "summary": _truncate(_collapse_ws(summary), 80)})
         elif isinstance(tc, str) and tc:
             out.append({"name": tc, "summary": ""})
@@ -427,12 +449,7 @@ def _analyze_optimum(
 ) -> dict[str, Any]:
     n = len(token_steps)
     costs = [s["cost"] for s in token_steps] or [0.0]
-    if n >= 2:
-        c_curr = max(token_steps[-1]["input_tokens"], token_steps[-2]["input_tokens"])
-    elif n == 1:
-        c_curr = token_steps[0]["input_tokens"]
-    else:
-        c_curr = peak_ctx
+    c_curr = next((s["input_tokens"] for s in reversed(token_steps) if s["input_tokens"] > 0), peak_ctx)
 
     w = max(3, round(n / 4)) if n else 1
     total_cost = sum(costs)
@@ -614,7 +631,66 @@ def _analyze_cost_trend(token_steps: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[str, Any]:
+def _brain_roots(transcript_path: pathlib.Path) -> list[pathlib.Path]:
+    roots: list[pathlib.Path] = []
+    # Standard layout: <brain>/<session_id>/.system_generated/logs/transcript.jsonl
+    if len(transcript_path.parents) >= 4:
+        roots.append(transcript_path.parents[3])
+    gdir = _get_gemini_dir()
+    roots.extend([gdir / "antigravity" / "brain", gdir / "antigravity-cli" / "brain"])
+    out: list[pathlib.Path] = []
+    seen: set[str] = set()
+    for r in roots:
+        key = str(r).lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+def _find_subagent_transcript(sub_id: str, brain_roots: list[pathlib.Path]) -> pathlib.Path | None:
+    for root in brain_roots:
+        candidate = root / sub_id / ".system_generated" / "logs" / "transcript.jsonl"
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _extract_subagent_roles(tool_calls: Any) -> list[str]:
+    if not isinstance(tool_calls, list):
+        return []
+    roles: list[str] = []
+    for tc in tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        name = tc.get("name") or tc.get("tool_name") or tc.get("function", {}).get("name")
+        if name != "invoke_subagent":
+            continue
+        raw_args = tc.get("args") or tc.get("arguments") or tc.get("function", {}).get("arguments")
+        if isinstance(raw_args, str):
+            try:
+                raw_args = json.loads(raw_args)
+            except Exception:
+                raw_args = None
+        role = ""
+        if isinstance(raw_args, dict):
+            raw_role = raw_args.get("Role") or raw_args.get("TypeName") or ""
+            role = _unquote_arg(raw_role) if raw_role else ""
+        roles.append(_truncate(_collapse_ws(role), 48) if role else "")
+    return roles
+
+
+def _parse_transcript_file(
+    transcript_path: pathlib.Path,
+    *,
+    is_subagent: bool = False,
+    subagent_id: str = "",
+    subagent_label: str = "",
+    fixed_turn_index: int | None = None,
+) -> dict[str, Any]:
     lines = transcript_path.read_text(encoding="utf-8", errors="replace").splitlines()
 
     title = ""
@@ -625,30 +701,16 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
     first_ts = 0
     last_ts = 0
     last_token_ts = 0
+    last_token_model = ""
     last_model = ""
     prev_dt: dt.datetime | None = None
     prev_ctx = 0
-
-    total_uncached_in = 0
-    total_cached_in = 0
-    total_out = 0
     peak_ctx = 0
 
-    total_input_cost = 0.0
-    total_cache_cost = 0.0
-    total_output_cost = 0.0
-    total_cost = 0.0
-    total_saved = 0.0
-
-    models_map: dict[str, dict[str, Any]] = {}
-    tools_map: dict[str, int] = {}
     turns_map: dict[int, dict[str, Any]] = {}
     steps: list[dict[str, Any]] = []
-    token_steps: list[dict[str, Any]] = []
-    model_steps: list[dict[str, Any]] = []
-    model_steps: list[dict[str, Any]] = []
-
-    cum_cost = 0.0
+    pending_roles: list[str] = []
+    subagent_refs: list[dict[str, Any]] = []
 
     for line_no, raw_line in enumerate(lines):
         raw_line = raw_line.strip()
@@ -695,12 +757,13 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         tool_names = [td["name"] for td in tool_details]
         if tool_names:
             tool_call_count += len(tool_names)
-            for tn in tool_names:
-                tools_map[tn] = tools_map.get(tn, 0) + 1
+        pending_roles.extend(_extract_subagent_roles(step.get("tool_calls")))
 
         content = step.get("content")
-        if step_type == "USER_INPUT":
+        active_turn = fixed_turn_index if fixed_turn_index is not None else user_turn_count
+        if step_type == "USER_INPUT" and not is_subagent:
             user_turn_count += 1
+            active_turn = user_turn_count
             prompt_text = _extract_user_request(content)
             if prompt_text:
                 if not title:
@@ -712,6 +775,7 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
                 "timestamp": ts_sec,
                 "text": _truncate(prompt_text, 200),
                 "step_count": 0,
+                "subagent_steps": 0,
                 "input_tokens": 0,
                 "cached_tokens": 0,
                 "output_tokens": 0,
@@ -722,6 +786,21 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
         else:
             raw_preview = content if isinstance(content, str) else (json.dumps(content, ensure_ascii=False) if content is not None else "")
             preview = _truncate(_collapse_ws(raw_preview), 160)
+            if isinstance(content, str):
+                for m in _CREATED_SUBAGENT_RE.finditer(content):
+                    role = pending_roles.pop(0) if pending_roles else ""
+                    subagent_refs.append({
+                        "conversation_id": m.group(1).lower(),
+                        "role": role,
+                        "turn_index": active_turn,
+                    })
+                if step_type == "SYSTEM_MESSAGE":
+                    for m in _MSG_SENDER_RE.finditer(content):
+                        subagent_refs.append({
+                            "conversation_id": m.group(1).lower(),
+                            "role": "",
+                            "turn_index": active_turn,
+                        })
 
         uncached_in = int(step.get("input_tokens") or 0)
         cached_in = int(step.get("cache_read_tokens") or 0)
@@ -731,6 +810,10 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
 
         delta_ctx = 0
         if total_tok > 0:
+            if ts_sec > last_token_ts:
+                last_token_ts = ts_sec
+            if model_used and model_used != "unknown":
+                last_token_model = model_used
             delta_ctx = total_in - prev_ctx if prev_ctx > 0 else total_in
             prev_ctx = total_in
             if total_in > peak_ctx:
@@ -740,56 +823,22 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
             "input_cost": 0.0, "cache_cost": 0.0, "output_cost": 0.0, "total_cost": 0.0, "cache_saved": 0.0,
             "is_default_pricing": False,
         }
-        cum_cost += cb["total_cost"]
-
-        if total_tok > 0:
-            if ts_sec > last_token_ts:
-                last_token_ts = ts_sec
-            total_uncached_in += uncached_in
-            total_cached_in += cached_in
-            total_out += out_tok
-            total_input_cost += cb["input_cost"]
-            total_cache_cost += cb["cache_cost"]
-            total_output_cost += cb["output_cost"]
-            total_cost += cb["total_cost"]
-            total_saved += cb["cache_saved"]
 
         is_model_step = total_tok > 0 or (step_type == "PLANNER_RESPONSE" and bool(raw_model))
-        if is_model_step:
-            m = models_map.setdefault(model_used, {
-                "model": model_used, "steps": 0, "input_tokens": 0,
-                "cached_tokens": 0, "output_tokens": 0, "cost": 0.0,
-                "unmetered_steps": 0,
-                "resolved_model": _resolve_model_alias(model_used, _magpie_index()),
-                "pricing_source": _pricing_info(model_used)[1],
-            })
-            m["steps"] += 1
-            if total_tok > 0:
-                m["input_tokens"] += total_in
-                m["cached_tokens"] += cached_in
-                m["output_tokens"] += out_tok
-                m["cost"] += cb["total_cost"]
-            else:
-                m["unmetered_steps"] += 1
-
-            if user_turn_count in turns_map:
-                t = turns_map[user_turn_count]
-                t["step_count"] += 1
-                t["tool_calls"] += len(tool_names)
-                if total_tok > 0:
-                    t["input_tokens"] += total_in
-                    t["cached_tokens"] += cached_in
-                    t["output_tokens"] += out_tok
-                    t["cost"] += cb["total_cost"]
-
+        step_key = f"sa:{subagent_id[:8]}:{step_idx}" if is_subagent else f"main:{step_idx}"
         step_obj = {
+            "step_key": step_key,
             "step_index": step_idx,
-            "turn_index": user_turn_count,
+            "turn_index": active_turn,
             "timestamp": ts_sec,
             "type": step_type,
             "status": status_str,
             "model": model_used,
             "has_usage": total_tok > 0,
+            "is_model_step": is_model_step,
+            "is_subagent": is_subagent,
+            "subagent_id": subagent_id,
+            "subagent_label": subagent_label,
             "input_tokens": total_in,
             "uncached_input_tokens": uncached_in,
             "cached_tokens": cached_in,
@@ -804,46 +853,248 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
             "output_cost": cb["output_cost"],
             "cache_saved": cb["cache_saved"],
             "is_default_pricing": bool(cb.get("is_default_pricing")),
-            "cum_cost": cum_cost,
+            "cum_cost": 0.0,
             "tool_details": tool_details,
             "preview": preview,
             "error": _truncate(err_text, 240) if err_text else "",
         }
         steps.append(step_obj)
-        if total_tok > 0:
-            token_steps.append(step_obj)
-        if is_model_step:
-            model_steps.append(step_obj)
+
+    return {
+        "title": title,
+        "last_prompt": last_prompt,
+        "user_turn_count": user_turn_count,
+        "tool_call_count": tool_call_count,
+        "error_count": error_count,
+        "first_ts": first_ts,
+        "last_ts": last_ts,
+        "last_token_ts": last_token_ts,
+        "last_token_model": last_token_model,
+        "last_model": last_model,
+        "peak_ctx": peak_ctx,
+        "turns_map": turns_map,
+        "steps": steps,
+        "subagent_refs": subagent_refs,
+    }
+
+
+def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[str, Any]:
+    main_parsed = _parse_transcript_file(transcript_path, is_subagent=False)
+    turns_map: dict[int, dict[str, Any]] = main_parsed["turns_map"]
+    brain_roots = _brain_roots(transcript_path)
+
+    # Discover direct and nested subagents without revisiting the same conversation.
+    seen_ids: set[str] = {session_id.lower()}
+    queue: list[dict[str, Any]] = list(main_parsed["subagent_refs"])
+    subagent_items: list[dict[str, Any]] = []
+    subagent_paths: list[str] = []
+    sub_steps_all: list[dict[str, Any]] = []
+    sub_tool_call_count = 0
+    sub_error_count = 0
+
+    while queue:
+        ref = queue.pop(0)
+        cid = ref["conversation_id"]
+        if not cid or cid in seen_ids or not UUID_RE.match(cid):
+            continue
+        seen_ids.add(cid)
+        sub_tp = _find_subagent_transcript(cid, brain_roots)
+        if sub_tp is None:
+            continue
+
+        order = len(subagent_items) + 1
+        label = ref.get("role") or f"Subagent {cid[:8]}"
+        sub_parsed = _parse_transcript_file(
+            sub_tp,
+            is_subagent=True,
+            subagent_id=cid,
+            subagent_label=label,
+            fixed_turn_index=int(ref.get("turn_index") or 0),
+        )
+        subagent_paths.append(str(sub_tp))
+        sub_tool_call_count += sub_parsed["tool_call_count"]
+        sub_error_count += sub_parsed["error_count"]
+
+        sub_cost = 0.0
+        sub_model_steps = 0
+        sub_token_steps = 0
+        for s in sub_parsed["steps"]:
+            s["_order"] = order
+            if s["has_usage"]:
+                sub_token_steps += 1
+                sub_cost += s["cost"]
+            if s["is_model_step"]:
+                sub_model_steps += 1
+        sub_steps_all.extend(sub_parsed["steps"])
+
+        subagent_items.append({
+            "conversation_id": cid,
+            "label": label,
+            "turn_index": int(ref.get("turn_index") or 0),
+            "model": sub_parsed["last_model"] or "unknown",
+            "steps": sub_model_steps,
+            "token_steps": sub_token_steps,
+            "tool_calls": sub_parsed["tool_call_count"],
+            "cost": sub_cost,
+        })
+        for child_ref in sub_parsed["subagent_refs"]:
+            if not child_ref.get("turn_index"):
+                child_ref["turn_index"] = int(ref.get("turn_index") or 0)
+            queue.append(child_ref)
+
+    for s in main_parsed["steps"]:
+        s["_order"] = 0
+
+    all_steps = main_parsed["steps"] + sub_steps_all
+    if sub_steps_all:
+        all_steps.sort(key=lambda s: (s["timestamp"] or 0, 1 if s["is_subagent"] else 0, s.get("_order", 0), s["step_index"]))
+
+    first_ts = main_parsed["first_ts"]
+    last_ts = main_parsed["last_ts"]
+    total_uncached_in = 0
+    total_cached_in = 0
+    total_out = 0
+    total_input_cost = 0.0
+    total_cache_cost = 0.0
+    total_output_cost = 0.0
+    total_cost = 0.0
+    total_saved = 0.0
+    main_cost = 0.0
+    sub_cost_total = 0.0
+
+    models_map: dict[str, dict[str, Any]] = {}
+    tools_map: dict[str, int] = {}
+    tools_cost_map: dict[str, float] = {}
+    main_token_steps: list[dict[str, Any]] = []
+    main_model_steps: list[dict[str, Any]] = []
+    token_steps: list[dict[str, Any]] = []
+    model_steps: list[dict[str, Any]] = []
+    cum_cost = 0.0
+
+    for s in all_steps:
+        s.pop("_order", None)
+        ts_sec = s["timestamp"]
+        if ts_sec > 0:
+            if first_ts == 0 or ts_sec < first_ts:
+                first_ts = ts_sec
+            if ts_sec > last_ts:
+                last_ts = ts_sec
+
+        tool_names = [td["name"] for td in s["tool_details"]]
+        for tn in tool_names:
+            tools_map[tn] = tools_map.get(tn, 0) + 1
+        if tool_names and s["cost"] > 0:
+            share = s["cost"] / len(tool_names)
+            for tn in tool_names:
+                tools_cost_map[tn] = tools_cost_map.get(tn, 0.0) + share
+
+        cum_cost += s["cost"]
+        s["cum_cost"] = cum_cost
+
+        if s["has_usage"]:
+            total_uncached_in += s["uncached_input_tokens"]
+            total_cached_in += s["cached_tokens"]
+            total_out += s["output_tokens"]
+            total_input_cost += s["input_cost"]
+            total_cache_cost += s["cache_cost"]
+            total_output_cost += s["output_cost"]
+            total_cost += s["cost"]
+            total_saved += s["cache_saved"]
+            if s["is_subagent"]:
+                sub_cost_total += s["cost"]
+            else:
+                main_cost += s["cost"]
+            token_steps.append(s)
+            if not s["is_subagent"]:
+                main_token_steps.append(s)
+
+        if s.pop("is_model_step", False):
+            model_used = s["model"]
+            m = models_map.setdefault(model_used, {
+                "model": model_used, "steps": 0, "input_tokens": 0,
+                "cached_tokens": 0, "output_tokens": 0, "cost": 0.0,
+                "unmetered_steps": 0,
+                "resolved_model": _resolve_model_alias(model_used, _magpie_index()),
+                "pricing_source": _pricing_info(model_used)[1],
+            })
+            m["steps"] += 1
+            if s["has_usage"]:
+                m["input_tokens"] += s["input_tokens"]
+                m["cached_tokens"] += s["cached_tokens"]
+                m["output_tokens"] += s["output_tokens"]
+                m["cost"] += s["cost"]
+            else:
+                m["unmetered_steps"] += 1
+
+            t_idx = s["turn_index"]
+            if t_idx in turns_map:
+                t = turns_map[t_idx]
+                t["step_count"] += 1
+                t["tool_calls"] += len(tool_names)
+                if s["is_subagent"]:
+                    t["subagent_steps"] += 1
+                if s["has_usage"]:
+                    t["input_tokens"] += s["input_tokens"]
+                    t["cached_tokens"] += s["cached_tokens"]
+                    t["output_tokens"] += s["output_tokens"]
+                    t["cost"] += s["cost"]
+
+            model_steps.append(s)
+            if not s["is_subagent"]:
+                main_model_steps.append(s)
 
     total_in_all = total_uncached_in + total_cached_in
     total_all = total_in_all + total_out
     cache_hit_pct = round((total_cached_in / total_in_all) * 100.0, 1) if total_in_all > 0 else 0.0
     models_list = sorted(models_map.values(), key=lambda x: (-x["cost"], -x["steps"]))
-    primary_model = models_list[0]["model"] if models_list else (last_model or "unknown")
-    tools_list = [{"name": k, "count": v} for k, v in sorted(tools_map.items(), key=lambda kv: (-kv[1], kv[0]))]
+    primary_model = models_list[0]["model"] if models_list else (main_parsed["last_model"] or "unknown")
+    tools_list = [
+        {"name": k, "count": v, "cost": tools_cost_map.get(k, 0.0)}
+        for k, v in sorted(tools_map.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
     turns_list = [turns_map[k] for k in sorted(turns_map.keys())]
 
-    optimum = _analyze_optimum(token_steps, peak_ctx, cache_hit_pct, user_turn_count)
-    cost_trend = _analyze_cost_trend(token_steps)
+    user_turn_count = main_parsed["user_turn_count"]
+    peak_ctx = main_parsed["peak_ctx"]
+    # Keep context health and optimum recommendation scoped to the main session's context window.
+    main_in_all = sum(s["input_tokens"] for s in main_token_steps)
+    main_cached_all = sum(s["cached_tokens"] for s in main_token_steps)
+    main_cache_pct = round((main_cached_all / main_in_all) * 100.0, 1) if main_in_all > 0 else 0.0
+    optimum = _analyze_optimum(main_token_steps, peak_ctx, main_cache_pct, user_turn_count)
+    known_token_steps = [s for s in token_steps if not s.get("is_default_pricing")]
+    cost_trend = _analyze_cost_trend(known_token_steps or token_steps)
 
     return {
         "session_id": session_id,
-        "title": title or f"Session {session_id[:8]}",
-        "last_prompt": _truncate(last_prompt, 160),
+        "title": main_parsed["title"] or f"Session {session_id[:8]}",
+        "last_prompt": _truncate(main_parsed["last_prompt"], 160),
         "primary_model": primary_model,
-        "last_model": last_model or primary_model,
+        "last_model": main_parsed["last_model"] or primary_model,
+        "last_token_model": main_parsed["last_token_model"] or main_parsed["last_model"] or primary_model,
         "first_timestamp": first_ts,
         "last_timestamp": last_ts,
-        "last_step_timestamp": last_token_ts or last_ts,
+        "last_step_timestamp": main_parsed["last_token_ts"] or main_parsed["last_ts"] or last_ts,
         "duration_seconds": max(0, last_ts - first_ts) if first_ts and last_ts else 0,
         "user_turn_count": user_turn_count,
         "token_step_count": len(token_steps),
         "model_step_count": len(model_steps),
-        "total_step_count": len(steps),
-        "tool_call_count": tool_call_count,
-        "error_count": error_count,
+        "total_step_count": len(all_steps),
+        "tool_call_count": main_parsed["tool_call_count"] + sub_tool_call_count,
+        "error_count": main_parsed["error_count"] + sub_error_count,
         "usd_to_vnd": USD_TO_VND,
         "pricing_source": models_list[0].get("pricing_source", "builtin") if models_list else "builtin",
+        "subagents": {
+            "count": len(subagent_items),
+            "step_count": len(model_steps) - len(main_model_steps),
+            "token_step_count": len(token_steps) - len(main_token_steps),
+            "tool_call_count": sub_tool_call_count,
+            "main_step_count": len(main_model_steps),
+            "main_tool_call_count": main_parsed["tool_call_count"],
+            "main_cost": main_cost,
+            "total_cost": sub_cost_total,
+            "items": subagent_items,
+            "transcript_paths": subagent_paths,
+        },
         "totals": {
             "input_tokens": total_in_all,
             "uncached_input_tokens": total_uncached_in,

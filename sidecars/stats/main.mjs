@@ -68,6 +68,10 @@ function fileStamp(filePath) {
   }
 }
 
+function buildStamp(transcriptPath, subPaths = []) {
+  return [transcriptPath, ANALYZER, ...subPaths].map(fileStamp).join('|');
+}
+
 async function getSessionReport(conversationId) {
   if (!UUID_RE.test(conversationId || '')) {
     return { error: 'no-conversation' };
@@ -76,16 +80,16 @@ async function getSessionReport(conversationId) {
   if (!transcriptPath) {
     return { error: 'no-transcript', session_id: conversationId };
   }
-  const stamp = `${fileStamp(transcriptPath)}|${fileStamp(ANALYZER)}`;
   const cached = cache.get(conversationId);
-  if (cached && cached.stamp === stamp) {
+  if (cached && cached.stamp === buildStamp(transcriptPath, cached.subPaths)) {
     return cached.data;
   }
 
   const { cmd, pre } = await findPython();
   const out = await runExec(cmd, [...pre, ANALYZER, '--transcript', transcriptPath, '--session-id', conversationId]);
   const data = { ...JSON.parse(out), updated_at: new Date().toISOString() };
-  cache.set(conversationId, { stamp, data });
+  const subPaths = Array.isArray(data.subagents?.transcript_paths) ? data.subagents.transcript_paths : [];
+  cache.set(conversationId, { stamp: buildStamp(transcriptPath, subPaths), subPaths, data });
   // Keep cache bounded to 20 most recent conversations
   if (cache.size > 20) {
     cache.delete(cache.keys().next().value);

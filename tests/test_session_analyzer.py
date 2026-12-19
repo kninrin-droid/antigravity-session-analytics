@@ -63,7 +63,55 @@ class SessionAnalyzerTests(unittest.TestCase):
         self.assertGreater(res["totals"]["cache_saved"], 0)
         self.assertEqual(res["optimum"]["state"], "wait")
         self.assertEqual(res["optimum"]["score"], 100)
-        self.assertEqual(res["tools"][0], {"name": "read_file", "count": 1})
+        self.assertEqual(res["tools"][0]["name"], "read_file")
+        self.assertEqual(res["tools"][0]["count"], 1)
+        self.assertGreater(res["tools"][0]["cost"], 0)
+
+    def test_tool_costs_split_step_cost_without_double_counting(self) -> None:
+        events = [
+            {"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>Tool costs</USER_REQUEST>"},
+            {
+                "step_index": 1, "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium",
+                "input_tokens": 20000, "cache_read_tokens": 10000, "output_tokens": 500,
+                "tool_calls": [{"name": "alpha"}, {"name": "beta"}],
+            },
+            {
+                "step_index": 2, "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium",
+                "input_tokens": 4000, "cache_read_tokens": 0, "output_tokens": 100,
+                "tool_calls": [{"name": "alpha"}],
+            },
+            {
+                "step_index": 3, "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium",
+                "input_tokens": 1000, "cache_read_tokens": 0, "output_tokens": 50,
+            },
+        ]
+        old_magpie = os.environ.get(sa.MAGPIE_DATA_ENV)
+        old_gemini = os.environ.get(sa.GEMINI_DIR_ENV)
+        with tempfile.TemporaryDirectory() as td:
+            os.environ[sa.MAGPIE_DATA_ENV] = str(pathlib.Path(td) / "no-magpie")
+            os.environ[sa.GEMINI_DIR_ENV] = str(pathlib.Path(td) / "no-gemini")
+            sa._INDEX_CACHE["key"] = None
+            sa._INDEX_CACHE["value"] = None
+            try:
+                tp = self._write_transcript(td, events)
+                res = sa.analyze_transcript(tp, "44444444-5555-6666-7777-888888888888")
+            finally:
+                for key, value in ((sa.MAGPIE_DATA_ENV, old_magpie), (sa.GEMINI_DIR_ENV, old_gemini)):
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+                sa._INDEX_CACHE["key"] = None
+                sa._INDEX_CACHE["value"] = None
+
+        tools = {t["name"]: t for t in res["tools"]}
+        step1 = sa._step_cost_breakdown("gemini-4-neon-medium", 20000, 10000, 500)["total_cost"]
+        step2 = sa._step_cost_breakdown("gemini-4-neon-medium", 4000, 0, 100)["total_cost"]
+        step3 = sa._step_cost_breakdown("gemini-4-neon-medium", 1000, 0, 50)["total_cost"]
+        self.assertAlmostEqual(tools["alpha"]["cost"], step1 / 2 + step2)
+        self.assertAlmostEqual(tools["beta"]["cost"], step1 / 2)
+        self.assertAlmostEqual(sum(t["cost"] for t in res["tools"]), step1 + step2)
+        self.assertAlmostEqual(res["totals"]["total_cost"], step1 + step2 + step3)
 
     def test_high_context_low_cache_triggers_new_session_warning(self) -> None:
         events = [{"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>Big task</USER_REQUEST>"}]
@@ -231,6 +279,126 @@ class SessionAnalyzerTests(unittest.TestCase):
         default = sa._step_cost_breakdown("custom-group-hermes", 1000, 0, 100)["total_cost"]
         self.assertGreater(default, 0)
         self.assertAlmostEqual(res["totals"]["total_cost"], neon + default)
+
+    def test_aggregates_subagent_steps_and_costs_without_skewing_context(self) -> None:
+        main_id = "11111111-1111-1111-1111-111111111111"
+        sub_id = "22222222-2222-2222-2222-222222222222"
+        main_events = [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "created_at": "2026-12-09T03:40:00Z",
+                "content": "<USER_REQUEST>Open Gemini</USER_REQUEST>",
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-12-09T03:40:05Z",
+                "input_tokens": 50000,
+                "cache_read_tokens": 10000,
+                "output_tokens": 400,
+                "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": "browser", "Role": "Gemini Inspector"}}],
+            },
+            {
+                "step_index": 2,
+                "type": "GENERIC",
+                "created_at": "2026-12-09T03:40:06Z",
+                "content": f'Created the following subagent:\n{{\n  "conversationId": "{sub_id}"\n}}',
+            },
+            {
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-12-09T03:40:20Z",
+                "input_tokens": 5000,
+                "cache_read_tokens": 56000,
+                "output_tokens": 200,
+            },
+        ]
+        sub_events = [
+            {
+                "step_index": 0,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-tiered-high",
+                "created_at": "2026-12-09T03:40:08Z",
+                "input_tokens": 10000,
+                "cache_read_tokens": 0,
+                "output_tokens": 300,
+                "tool_calls": [{"name": "webview_browser", "args": {}}],
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-tiered-high",
+                "created_at": "2026-12-09T03:40:12Z",
+                "input_tokens": 2000,
+                "cache_read_tokens": 10000,
+                "output_tokens": 150,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            brain = pathlib.Path(td) / "brain"
+            main_log = brain / main_id / ".system_generated" / "logs" / "transcript.jsonl"
+            sub_log = brain / sub_id / ".system_generated" / "logs" / "transcript.jsonl"
+            main_log.parent.mkdir(parents=True)
+            sub_log.parent.mkdir(parents=True)
+            main_log.write_text("\n".join(json.dumps(e) for e in main_events), encoding="utf-8")
+            sub_log.write_text("\n".join(json.dumps(e) for e in sub_events), encoding="utf-8")
+            res = sa.analyze_transcript(main_log, main_id)
+
+        self.assertEqual(res["model_step_count"], 4)
+        self.assertEqual(res["tool_call_count"], 2)
+        self.assertEqual(res["subagents"]["count"], 1)
+        self.assertEqual(res["subagents"]["step_count"], 2)
+        self.assertEqual(res["subagents"]["main_step_count"], 2)
+        self.assertEqual(res["subagents"]["items"][0]["label"], "Gemini Inspector")
+        self.assertEqual(res["totals"]["current_context"], 61000)
+        self.assertEqual(res["totals"]["peak_context"], 61000)
+        self.assertEqual(res["turns"][0]["step_count"], 4)
+        self.assertEqual(res["turns"][0]["subagent_steps"], 2)
+        self.assertEqual(res["turns"][0]["tool_calls"], 2)
+        self.assertGreater(res["subagents"]["total_cost"], 0)
+        self.assertAlmostEqual(
+            res["totals"]["total_cost"],
+            res["subagents"]["main_cost"] + res["subagents"]["total_cost"],
+        )
+        # Step keys remain unique even when main and subagent share step_index=0/1.
+        self.assertEqual(len({s["step_key"] for s in res["steps"]}), 4)
+
+    def test_compact_drops_current_context_immediately(self) -> None:
+        events = [
+            {"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>Compact test</USER_REQUEST>"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium", "input_tokens": 180000, "cache_read_tokens": 0, "output_tokens": 200},
+            {"step_index": 2, "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium", "input_tokens": 25000, "cache_read_tokens": 0, "output_tokens": 200},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            res = sa.analyze_transcript(self._write_transcript(td, events), "55555555-6666-7777-8888-999999999999")
+        self.assertEqual(res["totals"]["current_context"], 25000)
+        self.assertEqual(res["totals"]["peak_context"], 180000)
+
+    def test_last_token_model_tracks_model_switch_and_ignores_unmetered_executor(self) -> None:
+        events = [
+            {"step_index": 0, "type": "USER_INPUT", "content": "<USER_REQUEST>Switch</USER_REQUEST>"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium", "input_tokens": 10000, "cache_read_tokens": 0, "output_tokens": 100},
+            {"step_index": 2, "type": "PLANNER_RESPONSE", "model": "custom-group-hermes"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            res1 = sa.analyze_transcript(self._write_transcript(td, events), "66666666-7777-8888-9999-aaaaaaaaaaaa")
+        self.assertEqual(res1["last_token_model"], "gemini-4-neon-medium")
+
+        events.append({"step_index": 3, "type": "PLANNER_RESPONSE", "model": "claude-opus-4", "input_tokens": 10000, "cache_read_tokens": 0, "output_tokens": 100})
+        with tempfile.TemporaryDirectory() as td:
+            res2 = sa.analyze_transcript(self._write_transcript(td, events), "66666666-7777-8888-9999-aaaaaaaaaaaa")
+        self.assertEqual(res2["last_token_model"], "claude-opus-4")
+
+    def test_tool_summary_unquotes_double_quoted_args(self) -> None:
+        details = sa._extract_tool_details([
+            {"name": "read_file", "args": {"Path": '"C:\\\\repo\\\\main.mjs"'}},
+            {"name": "update_focus", "args": {"focus": '"Checking plugin"'}},
+        ])
+        self.assertEqual(details[0]["summary"], "main.mjs")
+        self.assertEqual(details[1]["summary"], "Checking plugin")
 
 
 class MagpiePricingTests(unittest.TestCase):
