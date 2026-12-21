@@ -23,6 +23,8 @@
     --cyan: #06b6d4;
   }
   :root[data-theme="light"] {
+    --bg: var(--background, #f4f5f7);
+    --fg: var(--foreground, #111827);
     --surface: #ffffff;
     --card: color-mix(in srgb, #ffffff 82%, var(--bg));
     --card-hi: color-mix(in srgb, var(--fg) 6%, var(--bg));
@@ -239,7 +241,7 @@
 
   /* Chart */
   .charts-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
-  @media (min-width: 680px) { .charts-grid { grid-template-columns: 1fr 1fr; } }
+  @media (min-width: 1500px) { .charts-grid { grid-template-columns: 1fr 1fr; } }
   .charts-grid .box { margin-top: 0; }
   .chart-hdr {
     display: flex; align-items: center; justify-content: space-between; gap: 6px 8px;
@@ -380,6 +382,29 @@
   .list-right { text-align: right; flex: none; font-size: 12.5px; font-weight: 700; }
 
   footer { margin-top: 14px; font-size: 11px; font-weight: 600; color: var(--dim); display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
+  /* Layout rộng (khung >= 640px): tiêu đề full-width, cột trái = sức khỏe + KPI, cột phải = biểu đồ + danh sách */
+  .col-l, .col-r { min-width: 0; }
+  @media (min-width: 640px) {
+    body { font-size: 13.5px; }
+    main { max-width: none; padding: 16px 22px 28px; }
+    .dash { display: grid; grid-template-columns: minmax(270px, 330px) minmax(0, 1fr); gap: 0 20px; align-items: start; }
+    .top, .dash > footer { grid-column: 1 / -1; }
+    .top { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .col-l { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 0 2px 2px 0; }
+    .col-l > .hero, .charts-grid { margin-top: 0; }
+    .title { font-size: 18px; }
+    .meta-row, .meta-row .pill { font-size: 12px; }
+    .box { padding: 14px 16px; }
+    .box + .box { margin-top: 12px; }
+    .chart-title { font-size: 13.5px; }
+    .chart-legend { font-size: 11.5px; }
+    .chart-svg { max-height: none; }
+    .krow { grid-template-columns: 72px auto 1fr; padding: 7px 0; }
+    .kv { font-size: 18px; }
+    .tabs { margin-top: 14px; }
+    .tab { font-size: 12px; padding: 6px 6px; }
+    .step-item { padding: 10px 10px; }
+  }
 </style>
 </head>
 <body>
@@ -395,6 +420,7 @@
   const tooltipEl = document.getElementById('chartTooltip');
 
   let report = null;
+  let chartData = null;
   let lastSig = '';
   let activeTab = 'steps';
   let expandedStep = null;
@@ -402,6 +428,7 @@
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
   const stepKey = (s) => s.step_key || String(s.step_index);
+  const csvCell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 
   function fmtTok(n) {
     n = Number(n || 0);
@@ -510,6 +537,11 @@
 
   function syncThemeContrast() {
     try {
+      const forced = params.get('theme');
+      if (forced === 'dark' || forced === 'light') {
+        document.documentElement.dataset.theme = forced;
+        return;
+      }
       const fg = getComputedStyle(document.body).color || '';
       const m = fg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
       if (m) {
@@ -519,11 +551,11 @@
     } catch {}
   }
 
-  function renderStepCostChart(steps) {
+  function renderStepCostChart(steps, W = 310, H = 148) {
     if (!steps || steps.length === 0) {
       return '<div class="dim" style="padding:18px 0;text-align:center">Chưa có dữ liệu chi phí từng bước.</div>';
     }
-    const W = 310, H = 148, padL = 46, padR = 10, padT = 13, padB = 22;
+    const padL = 46, padR = 10, padT = 13, padB = 22;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const maxStep = Math.max(...steps.map(s => Number(s.cost || 0)), 0.0001);
     const maxCum = Math.max(Number(steps[steps.length - 1].cum_cost || 0), 0.0001);
@@ -538,7 +570,7 @@
 
     const n = steps.length;
     const slotW = plotW / Math.max(n, 1);
-    const barW = Math.max(4, Math.min(20, slotW * 0.62));
+    const barW = Math.max(4, Math.min(W > 400 ? 32 : 20, slotW * 0.62));
     const lblStep = Math.max(1, Math.ceil(n / 5));
     const cumPts = [];
     const avgPts = [];
@@ -552,17 +584,21 @@
         [Number(s.cache_cost || 0), 'var(--cyan)'],
         [Number(s.output_cost || 0), 'var(--purple)'],
       ];
+      const subOpacity = s.is_subagent ? ' opacity="0.68"' : '';
       let hasBar = false;
       segs.forEach(([val, col]) => {
         if (val <= 0) return;
         hasBar = true;
         const h = Math.max(1.2, (val / maxStep) * plotH);
         curY -= h;
-        parts.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" rx="1.2"/>`);
+        parts.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" rx="1.2"${subOpacity}/>`);
       });
       if (highlightStep === stepKey(s) && hasBar) {
         const totH = padT + plotH - curY;
         parts.push(`<rect x="${(cx - barW / 2 - 1.5).toFixed(1)}" y="${(curY - 1.5).toFixed(1)}" width="${(barW + 3).toFixed(1)}" height="${(totH + 3).toFixed(1)}" rx="2.5" fill="none" stroke="var(--fg)" stroke-width="1.4"/>`);
+      }
+      if (s.is_subagent) {
+        parts.push(`<circle cx="${cx.toFixed(1)}" cy="${padT + plotH + 3}" r="1.9" fill="var(--purple)" pointer-events="none"/>`);
       }
       if (n > 1 && topCost > 0 && Number(s.cost || 0) >= topCost - 1e-12) {
         parts.push(`<circle cx="${cx.toFixed(1)}" cy="${Math.max(padT + 3, curY - 5).toFixed(1)}" r="3.2" fill="var(--rose)"/>`);
@@ -591,11 +627,11 @@
     return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">${parts.join('')}</svg>`;
   }
 
-  function renderStepContextChart(steps, ctxCrit) {
+  function renderStepContextChart(steps, ctxCrit, W = 310, H = 148) {
     if (!steps || steps.length === 0) {
       return '<div class="dim" style="padding:18px 0;text-align:center">Chưa có dữ liệu ngữ cảnh từng bước.</div>';
     }
-    const W = 310, H = 148, padL = 44, padR = 10, padT = 13, padB = 22;
+    const padL = 44, padR = 10, padT = 13, padB = 22;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const totals = steps.map(s => Number(s.cached_tokens || 0) + Number(s.uncached_input_tokens || 0) + Number(s.output_tokens || 0));
     const maxV = Math.max(...totals, 1);
@@ -621,7 +657,7 @@
 
     const n = steps.length;
     const slotW = plotW / Math.max(n, 1);
-    const barW = Math.max(4, Math.min(20, slotW * 0.62));
+    const barW = Math.max(4, Math.min(W > 400 ? 32 : 20, slotW * 0.62));
     const lblStep = Math.max(1, Math.ceil(n / 5));
 
     steps.forEach((s, idx) => {
@@ -657,10 +693,10 @@
     if (!report || !report.steps) return;
     const head = ['scope','step_index','turn_index','model','input_tokens','uncached_input','cached_tokens','output_tokens','cache_hit_pct','delta_context','cost_usd','cum_cost_usd','tools'];
     const rows = report.steps.map(s => [
-      `"${s.is_subagent ? 'subagent:' + (s.subagent_label || s.subagent_id || '') : 'main'}"`,
-      s.step_index, s.turn_index, `"${s.model}"`, s.input_tokens, s.uncached_input_tokens,
+      csvCell(s.is_subagent ? 'subagent:' + (s.subagent_label || s.subagent_id || '') : 'main'),
+      s.step_index, s.turn_index, csvCell(s.model), s.input_tokens, s.uncached_input_tokens,
       s.cached_tokens, s.output_tokens, s.cache_hit_rate, s.delta_context,
-      s.cost.toFixed(6), s.cum_cost.toFixed(6), `"${(s.tool_details || []).map(t => t.name).join('; ')}"`
+      s.cost.toFixed(6), s.cum_cost.toFixed(6), csvCell((s.tool_details || []).map(t => t.name).join('; '))
     ].join(','));
     const blob = new Blob(['\uFEFF' + [head.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -808,6 +844,7 @@
     }
 
     main.innerHTML = `
+      <div class="dash"><div class="top">
       <div class="hdr">
         <div class="title">${esc(report.title)}</div>
         <div class="actions">
@@ -823,6 +860,7 @@
 
       <div id="warmAlert"></div>
 
+      </div><div class="col-l">
       <div class="hero" style="--hero-c:${scoreColor}">
         <div class="ring-wrap">
           <svg width="58" height="58" viewBox="0 0 58 58">
@@ -861,6 +899,7 @@
         <div class="krow"><span class="kl" title="Trung bình mỗi bước${hasSa ? ' (gồm subagent)' : ''}${latestStep ? ` · đến bước #${latestStep.step_index}` : ''}">TB/bước</span><b class="kv" style="color:var(--amber)">${fmtUsd(latestCumAvg)}</b><span class="ks">≈ ${fmtVnd(latestCumAvg, rate)} · ${fmtUsd(t.cost_per_turn)}/lượt${report.error_count ? ` · <span style="color:var(--rose)">${report.error_count} lỗi</span>` : ''}</span></div>
       </div>
 
+      </div><div class="col-r">
       <div class="charts-grid">
         <div class="box">
           <div class="chart-hdr">
@@ -872,7 +911,7 @@
 
             </div>
           </div>
-          <div class="chart-wrap">${renderStepCostChart(billedSteps)}</div>
+          <div class="chart-wrap" data-chart="cost"></div>
           ${(() => {
             const ct = report.cost_trend;
             if (!ct || !report.token_step_count) return '';
@@ -917,7 +956,7 @@
               <span><i class="chart-dot" style="background:var(--purple)"></i>Out</span>
             </div>
           </div>
-          <div class="chart-wrap">${renderStepContextChart(mainBilledSteps, t.ctx_crit)}</div>
+          <div class="chart-wrap" data-chart="ctx"></div>
           <div class="chart-note">Vạch đứt 150K / 200K cảnh báo khi ngữ cảnh phình to làm chậm &amp; tăng chi phí mỗi lượt.</div>
         </div>
       </div>
@@ -929,10 +968,12 @@
       </div>
       <div id="tabBody">${tabBody}</div>
 
+      </div>
       <footer>
         <span>Tự cập nhật mỗi 3s · Độc lập theo phiên đang mở</span>
         <span class="num">${report.updated_at ? new Date(report.updated_at).toLocaleTimeString('vi-VN') : ''}</span>
       </footer>
+      </div>
     `;
 
     main.querySelector('.trend-fold')?.addEventListener('toggle', e => { trendOpen = e.target.open; });
@@ -951,10 +992,36 @@
       highlightStep = expandedStep;
       render();
     }));
-    const stepMap = new Map(billedSteps.map(s => [stepKey(s), s]));
-    const topCost = Math.max(...billedSteps.map(s => Number(s.cost || 0)), 0);
+    chartData = {
+      billed: billedSteps, main: mainBilledSteps, ctxCrit: t.ctx_crit, rate,
+      stepMap: new Map(billedSteps.map(s => [stepKey(s), s])),
+      topCost: Math.max(...billedSteps.map(s => Number(s.cost || 0)), 0),
+    };
     if (tooltipEl) tooltipEl.style.display = 'none';
-    main.querySelectorAll('.chart-hit').forEach(el => {
+    drawCharts();
+  }
+
+  // Vẽ biểu đồ theo kích thước thật của khung (khung rộng) hoặc 310x148 (khung hẹp); chỉ vẽ lại khi kích thước đổi.
+  function drawCharts() {
+    if (!chartData) return;
+    const wide = document.documentElement.clientWidth >= 640;
+    main.querySelectorAll('.chart-wrap[data-chart]').forEach(el => {
+      const cost = el.dataset.chart === 'cost';
+      const w = Math.round(el.clientWidth);
+      if (!w) return;
+      const W = wide ? w : 310;
+      const H = wide ? Math.round(Math.max(cost ? 220 : 170, Math.min(cost ? 420 : 280, window.innerHeight * (cost ? 0.42 : 0.3)))) : 148;
+      const key = W + 'x' + H;
+      if (el.dataset.size === key) return;
+      el.dataset.size = key;
+      el.innerHTML = cost ? renderStepCostChart(chartData.billed, W, H) : renderStepContextChart(chartData.main, chartData.ctxCrit, W, H);
+      bindChartHits(el);
+    });
+  }
+
+  function bindChartHits(root) {
+    const { stepMap, topCost, rate } = chartData;
+    root.querySelectorAll('.chart-hit').forEach(el => {
       el.addEventListener('mousemove', e => {
         if (!tooltipEl) return;
         const s = stepMap.get(el.dataset.step);
@@ -998,12 +1065,15 @@
     });
   }
 
+  let inFlight = false;
   async function load(force = false) {
+    if (inFlight && !force) return;
     if (!conversationId) {
       report = { error: 'no-conversation' };
       render();
       return;
     }
+    inFlight = true;
     try {
       const res = await doFetch(`/api/session?conversationId=${encodeURIComponent(conversationId)}`);
       const data = await res.json();
@@ -1018,13 +1088,23 @@
         report = { error: 'failed', message: err.message };
         render();
       }
+    } finally {
+      inFlight = false;
     }
   }
 
   syncThemeContrast();
+  let rz = 0;
+  window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(drawCharts); });
   load(true);
-  setInterval(() => load(false), POLL_MS);
-  setInterval(updateWarmBanner, 1000);
+  setInterval(() => { if (!document.hidden) load(false); }, POLL_MS);
+  setInterval(() => { if (!document.hidden) updateWarmBanner(); }, 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      load(false);
+      updateWarmBanner();
+    }
+  });
 })();
 </script>
 </body>

@@ -139,6 +139,77 @@ def _usage_group_map(magpie_dir: pathlib.Path) -> dict[str, str]:
     return out
 
 
+_USAGE_TAIL_CHUNK = 131072
+_USAGE_TAIL_MAX_BYTES = 4 * 1024 * 1024
+_PROXY_ROUTE_MARKER = "[antigravity-subagent-route:"
+
+
+def _load_usage_entries(min_ts: float, max_ts: float) -> list[dict[str, Any]]:
+    """Read Magpie usage entries around [min_ts - 30, max_ts + 30] from the tail of usage.jsonl."""
+    magpie_dir = _find_magpie_data_dir()
+    if magpie_dir is None:
+        return []
+    path = magpie_dir / "usage.jsonl"
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return []
+    if size <= 0:
+        return []
+    lo = min_ts - 30
+    hi = max_ts + 30
+    chunks: list[bytes] = []
+    read_bytes = 0
+    pos = size
+    try:
+        with path.open("rb") as f:
+            while pos > 0 and read_bytes < _USAGE_TAIL_MAX_BYTES:
+                step = min(_USAGE_TAIL_CHUNK, pos)
+                pos -= step
+                f.seek(pos)
+                chunk = f.read(step)
+                chunks.append(chunk)
+                read_bytes += step
+                oldest = None
+                for raw_line in chunk.decode("utf-8", "replace").splitlines():
+                    raw_line = raw_line.strip()
+                    if not raw_line.startswith("{"):
+                        continue
+                    try:
+                        obj = json.loads(raw_line)
+                    except Exception:
+                        continue
+                    parsed_dt = _parse_iso(str(obj.get("t") or ""))
+                    if parsed_dt is not None:
+                        ts = parsed_dt.timestamp()
+                        if oldest is None or ts < oldest:
+                            oldest = ts
+                if oldest is not None and oldest < lo:
+                    break
+    except OSError:
+        return []
+    data = b"".join(reversed(chunks)).decode("utf-8", "replace")
+    entries: list[dict[str, Any]] = []
+    for raw_line in data.splitlines():
+        raw_line = raw_line.strip()
+        if not raw_line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(raw_line)
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        parsed_dt = _parse_iso(str(obj.get("t") or ""))
+        if parsed_dt is None:
+            continue
+        ts = parsed_dt.timestamp()
+        if ts < lo or ts > hi:
+            continue
+        entries.append(obj)
+    return entries
+
+
 def _build_magpie_index(magpie_dir: pathlib.Path, gemini_dir: pathlib.Path) -> dict[str, Any] | None:
     try:
         catalog = json.loads((magpie_dir / "cache" / "models.json").read_text(encoding="utf-8"))
@@ -200,8 +271,6 @@ def _build_magpie_index(magpie_dir: pathlib.Path, gemini_dir: pathlib.Path) -> d
                 target = members[0]
         if isinstance(target, str) and target.strip():
             groups[f"group/{gid}".lower()] = target.strip()
-    for key, value in _usage_group_map(magpie_dir).items():
-        groups.setdefault(key, value)
 
     custom: dict[str, str] = {}
     try:
@@ -233,7 +302,6 @@ def _magpie_index() -> dict[str, Any] | None:
     for path in (
         magpie_dir / "cache" / "models.json",
         magpie_dir / "providers.json",
-        magpie_dir / "usage.jsonl",
         gemini_dir / "antigravity" / "custom_models.json",
     ):
         try:
@@ -257,7 +325,9 @@ def _magpie_index() -> dict[str, Any] | None:
         index = _build_magpie_index(magpie_dir, gemini_dir)
         if index is not None:
             try:
-                cache_file.write_text(json.dumps({"key": key, "index": index}, ensure_ascii=False), encoding="utf-8")
+                tmp = cache_file.parent / f"{_MAGPIE_CACHE_FILE}.{os.getpid()}.tmp"
+                tmp.write_text(json.dumps({"key": key, "index": index}, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, cache_file)
             except OSError:
                 pass
     _INDEX_CACHE["key"] = key
@@ -274,6 +344,21 @@ def _resolve_model_alias(model_name: str, index: dict[str, Any] | None) -> str:
         return ""
     groups = index.get("groups") or {}
     custom = index.get("custom") or {}
+    usage_groups: dict[str, str] | None = None
+
+    def _group_target(*keys: str) -> str | None:
+        nonlocal usage_groups
+        for key in keys:
+            if groups.get(key):
+                return groups[key]
+        if usage_groups is None:
+            magpie_dir = _find_magpie_data_dir()
+            usage_groups = _usage_group_map(magpie_dir) if magpie_dir is not None else {}
+        for key in keys:
+            if usage_groups.get(key):
+                return usage_groups[key]
+        return None
+
     current = low
     seen: set[str] = set()
     for _ in range(4):
@@ -281,10 +366,10 @@ def _resolve_model_alias(model_name: str, index: dict[str, Any] | None) -> str:
             break
         seen.add(current)
         short = current[len("models/"):] if current.startswith("models/") else current
-        target = custom.get(current) or custom.get(short) or groups.get(current) or groups.get(short)
+        target = custom.get(current) or custom.get(short) or _group_target(current, short)
         if not target and current.startswith("custom-"):
             stem = _CUSTOM_HASH_RE.sub("", current[len("custom-"):])
-            target = custom.get(stem) or groups.get(stem) or groups.get(f"group/{stem}")
+            target = custom.get(stem) or _group_target(stem, f"group/{stem}")
         if not target:
             break
         current = str(target).strip().lower()
@@ -683,6 +768,73 @@ def _extract_subagent_roles(tool_calls: Any) -> list[str]:
     return roles
 
 
+def _apply_proxy_routed_models(steps: list[dict[str, Any]]) -> None:
+    """Override models/costs of proxy-routed subagent steps using Magpie usage.jsonl."""
+    token_steps = [s for s in steps if s.get("has_usage") and int(s.get("timestamp") or 0) > 0]
+    if not token_steps:
+        return
+    min_ts = min(int(s["timestamp"]) for s in token_steps)
+    max_ts = max(int(s["timestamp"]) for s in token_steps)
+    entries = _load_usage_entries(min_ts, max_ts)
+    if not entries:
+        return
+
+    candidates: list[tuple[int, float, tuple[int, int, int], str, str]] = []
+    for idx, entry in enumerate(entries):
+        agent = entry.get("agent")
+        if agent and str(agent).strip().lower() != "antigravity":
+            continue
+        parsed_dt = _parse_iso(str(entry.get("t") or ""))
+        if parsed_dt is None:
+            continue
+        try:
+            tok = (
+                int(entry.get("in") or 0),
+                int(entry.get("cache_read") or 0),
+                int(entry.get("out") or 0),
+            )
+        except (TypeError, ValueError):
+            continue
+        prov = str(entry.get("provider") or "").strip()
+        model = str(entry.get("model") or "").strip()
+        if not prov or not model:
+            continue
+        candidates.append((idx, parsed_dt.timestamp(), tok, prov, model))
+    if not candidates:
+        return
+
+    used: set[int] = set()
+    for step in token_steps:
+        target_tok = (
+            int(step["uncached_input_tokens"]),
+            int(step["cached_tokens"]),
+            int(step["output_tokens"]),
+        )
+        step_ts = int(step["timestamp"])
+        best: tuple[float, float, int, str, str] | None = None
+        for idx, entry_ts, tok, prov, model in candidates:
+            if idx in used or tok != target_tok:
+                continue
+            diff = abs(entry_ts - step_ts)
+            if diff > 30:
+                continue
+            if best is None or (diff, entry_ts) < (best[0], best[1]):
+                best = (diff, entry_ts, idx, prov, model)
+        if best is None:
+            continue
+        _, _, idx, prov, model = best
+        used.add(idx)
+        real_model = f"{prov}/{model}"
+        step["model"] = real_model
+        cb = _step_cost_breakdown(real_model, step["uncached_input_tokens"], step["cached_tokens"], step["output_tokens"])
+        step["cost"] = cb["total_cost"]
+        step["input_cost"] = cb["input_cost"]
+        step["cache_cost"] = cb["cache_cost"]
+        step["output_cost"] = cb["output_cost"]
+        step["cache_saved"] = cb["cache_saved"]
+        step["is_default_pricing"] = bool(cb.get("is_default_pricing"))
+
+
 def _parse_transcript_file(
     transcript_path: pathlib.Path,
     *,
@@ -691,7 +843,9 @@ def _parse_transcript_file(
     subagent_label: str = "",
     fixed_turn_index: int | None = None,
 ) -> dict[str, Any]:
-    lines = transcript_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    text = transcript_path.read_text(encoding="utf-8", errors="replace")
+    has_proxy_route = is_subagent and _PROXY_ROUTE_MARKER in text
+    lines = text.splitlines()
 
     title = ""
     last_prompt = ""
@@ -859,6 +1013,12 @@ def _parse_transcript_file(
             "error": _truncate(err_text, 240) if err_text else "",
         }
         steps.append(step_obj)
+
+    if has_proxy_route:
+        _apply_proxy_routed_models(steps)
+        last_model = next((s["model"] for s in reversed(steps) if s["model"] and s["model"] != "unknown"), "")
+        token_models = [s["model"] for s in steps if s["has_usage"] and s["model"] and s["model"] != "unknown"]
+        last_token_model = token_models[-1] if token_models else ""
 
     return {
         "title": title,
@@ -1047,7 +1207,16 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
     total_all = total_in_all + total_out
     cache_hit_pct = round((total_cached_in / total_in_all) * 100.0, 1) if total_in_all > 0 else 0.0
     models_list = sorted(models_map.values(), key=lambda x: (-x["cost"], -x["steps"]))
-    primary_model = models_list[0]["model"] if models_list else (main_parsed["last_model"] or "unknown")
+    if main_model_steps:
+        main_costs: dict[str, float] = {}
+        main_counts: dict[str, int] = {}
+        for s in main_model_steps:
+            mname = s["model"]
+            main_costs[mname] = main_costs.get(mname, 0.0) + (s["cost"] if s["has_usage"] else 0.0)
+            main_counts[mname] = main_counts.get(mname, 0) + 1
+        primary_model = max(main_costs, key=lambda k: (main_costs[k], main_counts[k]))
+    else:
+        primary_model = models_list[0]["model"] if models_list else (main_parsed["last_model"] or "unknown")
     tools_list = [
         {"name": k, "count": v, "cost": tools_cost_map.get(k, 0.0)}
         for k, v in sorted(tools_map.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -1061,8 +1230,8 @@ def analyze_transcript(transcript_path: pathlib.Path, session_id: str) -> dict[s
     main_cached_all = sum(s["cached_tokens"] for s in main_token_steps)
     main_cache_pct = round((main_cached_all / main_in_all) * 100.0, 1) if main_in_all > 0 else 0.0
     optimum = _analyze_optimum(main_token_steps, peak_ctx, main_cache_pct, user_turn_count)
-    known_token_steps = [s for s in token_steps if not s.get("is_default_pricing")]
-    cost_trend = _analyze_cost_trend(known_token_steps or token_steps)
+    known_main = [s for s in main_token_steps if not s.get("is_default_pricing")]
+    cost_trend = _analyze_cost_trend(known_main or main_token_steps or token_steps)
 
     return {
         "session_id": session_id,

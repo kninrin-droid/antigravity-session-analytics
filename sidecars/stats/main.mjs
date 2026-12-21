@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
+import { startTitlebarBridge } from './titlebar-bridge.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ANALYZER = join(HERE, 'session_analyzer.py');
@@ -68,8 +69,40 @@ function fileStamp(filePath) {
   }
 }
 
-function buildStamp(transcriptPath, subPaths = []) {
-  return [transcriptPath, ANALYZER, ...subPaths].map(fileStamp).join('|');
+let magpieDataDir = null;
+function findMagpieDataDir() {
+  const hasData = (dir) => existsSync(join(dir, 'usage.jsonl')) || existsSync(join(dir, 'cache', 'models.json'));
+  if (magpieDataDir && hasData(magpieDataDir)) return magpieDataDir;
+  const candidates = [];
+  if (process.env.MAGPIE_DATA_DIR) candidates.push(process.env.MAGPIE_DATA_DIR);
+  if (process.platform === 'win32') {
+    for (let c = 69; c <= 90; c++) {
+      candidates.push(`${String.fromCharCode(c)}:\\AI Local\\magpie\\data`);
+    }
+    candidates.push('C:\\AI Local\\magpie\\data', 'D:\\AI Local\\magpie\\data');
+  }
+  for (const dir of candidates) {
+    if (hasData(dir)) {
+      magpieDataDir = dir;
+      return dir;
+    }
+  }
+  return null;
+}
+
+function buildStamp(transcriptPath, subPaths = [], includeUsage = false) {
+  const files = [
+    transcriptPath,
+    ANALYZER,
+    ...subPaths,
+    join(GEMINI_DIR, 'antigravity', 'custom_models.json'),
+  ];
+  const magpieDir = findMagpieDataDir();
+  if (magpieDir) {
+    files.push(join(magpieDir, 'cache', 'models.json'), join(magpieDir, 'providers.json'));
+    if (includeUsage) files.push(join(magpieDir, 'usage.jsonl'));
+  }
+  return files.map(fileStamp).join('|');
 }
 
 async function getSessionReport(conversationId) {
@@ -81,7 +114,7 @@ async function getSessionReport(conversationId) {
     return { error: 'no-transcript', session_id: conversationId };
   }
   const cached = cache.get(conversationId);
-  if (cached && cached.stamp === buildStamp(transcriptPath, cached.subPaths)) {
+  if (cached && cached.stamp === buildStamp(transcriptPath, cached.subPaths, cached.includeUsage)) {
     return cached.data;
   }
 
@@ -89,7 +122,12 @@ async function getSessionReport(conversationId) {
   const out = await runExec(cmd, [...pre, ANALYZER, '--transcript', transcriptPath, '--session-id', conversationId]);
   const data = { ...JSON.parse(out), updated_at: new Date().toISOString() };
   const subPaths = Array.isArray(data.subagents?.transcript_paths) ? data.subagents.transcript_paths : [];
-  cache.set(conversationId, { stamp: buildStamp(transcriptPath, subPaths), subPaths, data });
+  const hasAliasModel = Array.isArray(data.models) && data.models.some(m => {
+    const name = String(m?.model || '');
+    return name.includes('group/') || name.includes('custom-');
+  });
+  const includeUsage = subPaths.length > 0 || hasAliasModel;
+  cache.set(conversationId, { stamp: buildStamp(transcriptPath, subPaths, includeUsage), subPaths, includeUsage, data });
   // Keep cache bounded to 20 most recent conversations
   if (cache.size > 20) {
     cache.delete(cache.keys().next().value);
@@ -111,5 +149,20 @@ app.api('/api/session', async (data) => {
     return { error: 'failed', message: err.message };
   }
 }, 'GET');
+
+let bridge = null;
+try {
+  bridge = startTitlebarBridge({
+    getHtml: () => readFileSync(HTML_PATH, 'utf8'),
+    getSessionReport,
+  });
+} catch { /* fail-open */ }
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    try { bridge?.stop?.(); } catch {}
+    process.exit(0);
+  });
+}
 
 app.run();
