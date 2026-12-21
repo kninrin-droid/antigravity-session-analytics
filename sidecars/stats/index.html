@@ -105,12 +105,12 @@
 
   /* Model cache-warm alert */
   .warm-banner {
-    margin-top: 10px; padding: 9px 11px; border-radius: 11px;
+    margin-top: 8px; padding: 8px 11px; border-radius: 11px;
     border: 1px solid var(--line); background: var(--surface);
     box-shadow: var(--shadow);
   }
   .warm-banner.warm-ok {
-    padding: 7px 11px;
+    padding: 5px 10px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
     border-color: color-mix(in srgb, var(--green) 32%, var(--line));
     background: color-mix(in srgb, var(--green) 7%, var(--surface));
@@ -166,8 +166,8 @@
   .opt-reason { margin-top: 5px; font-size: 12px; font-weight: 500; color: var(--dim); line-height: 1.42; }
 
   /* KPI Grid */
-  .kpilist { margin-top: 10px; padding: 4px 10px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
-  .krow { display: grid; grid-template-columns: 62px auto 1fr; align-items: baseline; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .kpilist { margin-top: 8px; padding: 3px 10px 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  .krow { display: grid; grid-template-columns: 62px auto 1fr; align-items: baseline; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line); }
   .krow:last-child { border-bottom: 0; }
   .kl { font-size: 11px; font-weight: 700; color: var(--dim); white-space: nowrap; }
   .kv { font-size: 16px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; }
@@ -181,8 +181,8 @@
   .meta-row { margin-top: 4px; gap: 4px 6px; font-size: 11px; }
   .meta-row .pill { padding: 1px 7px; font-size: 11px; }
   .kpilist .bar-track { height: 7px; }
-  .trend-fold { margin-top: 8px; }
-  .trend-fold > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; padding: 5px 2px; list-style-position: inside; }
+  .trend-fold { margin-top: 4px; }
+  .trend-fold > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; padding: 3px 2px; list-style-position: inside; }
   .trend-fold .trend-strip { margin-top: 4px; }
   .kpis {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
@@ -240,20 +240,22 @@
   .dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
 
   /* Chart */
-  .charts-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
-  @media (min-width: 1500px) { .charts-grid { grid-template-columns: 1fr 1fr; } }
+  .charts-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; align-items: stretch; }
+  @media (min-width: 960px) { .charts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .charts-grid .box { margin-top: 0; }
   .chart-hdr {
-    display: flex; align-items: center; justify-content: space-between; gap: 6px 8px;
-    flex-wrap: wrap; margin-bottom: 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px 8px;
+    flex-wrap: wrap; margin-bottom: 4px;
   }
-  .chart-title { font-size: 12.5px; font-weight: 700; color: var(--fg); letter-spacing: -.01em; }
-  .chart-legend { display: flex; flex-wrap: wrap; gap: 5px 9px; font-size: 11px; font-weight: 600; color: var(--dim); }
+  .chart-title { font-size: 12px; font-weight: 700; color: var(--fg); letter-spacing: -.01em; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 10.5px; font-weight: 600; color: var(--dim); }
   .chart-legend span { display: inline-flex; align-items: center; gap: 4px; }
   .chart-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .chart-line { width: 12px; height: 2px; border-radius: 2px; display: inline-block; flex: none; }
+  .chart-line.dash { background: repeating-linear-gradient(90deg, var(--green) 0 3px, transparent 3px 5px); }
   .chart-wrap { width: 100%; overflow: hidden; }
   .chart-svg { width: 100%; height: auto; max-height: 200px; display: block; }
-  .chart-note { font-size: 11px; font-weight: 500; color: var(--dim); margin-top: 5px; line-height: 1.4; }
+  .chart-note { font-size: 10.5px; font-weight: 500; color: var(--dim); margin-top: 3px; line-height: 1.4; }
   .chart-tooltip {
     position: fixed; pointer-events: none; z-index: 90; display: none;
     background: color-mix(in srgb, var(--surface) 94%, transparent);
@@ -266,7 +268,7 @@
   }
   .tt-row { display: flex; justify-content: space-between; gap: 10px; }
   .trend-strip {
-    margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line);
+    margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line);
     font-size: 11.5px; font-weight: 600;
   }
   .trend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -306,8 +308,9 @@
   }
 
   /* Segmented Tabs */
+  .tabs-wrap { margin-top: 10px; }
   .tabs {
-    display: flex; flex-wrap: nowrap; gap: 2px; margin-top: 10px; padding: 2px;
+    display: flex; flex-wrap: nowrap; gap: 2px; padding: 2px;
     background: var(--card-hi); border: 1px solid var(--line); border-radius: 10px;
   }
   .tab {
@@ -325,8 +328,8 @@
 
   /* Step list */
   .step-item {
-    border-bottom: 1px solid var(--line); padding: 8px 6px; cursor: pointer;
-    border-radius: 8px; margin-top: 2px; transition: background .12s ease;
+    border-bottom: 1px solid var(--line); padding: 7px 6px; cursor: pointer;
+    border-radius: 8px; margin-top: 1px; transition: background .12s ease;
   }
   .step-item { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--green) var(--ca, 0%), transparent); }
   .step-item.sa { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--purple) 65%, transparent); }
@@ -341,7 +344,7 @@
   .step-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .step-id { font-weight: 700; font-size: 12.5px; }
   .step-cost { font-weight: 700; color: var(--green); }
-  .step-meta { display: flex; flex-wrap: wrap; gap: 5px 8px; font-size: 11.5px; font-weight: 600; color: var(--dim); margin-top: 4px; align-items: center; }
+  .step-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 11.5px; font-weight: 600; color: var(--dim); margin-top: 3px; align-items: center; }
   .chip {
     display: inline-flex; align-items: center; gap: 3px;
     padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 700;
@@ -350,7 +353,7 @@
   /* --h: 0 (đỏ) → 120 (xanh lá) theo tỉ lệ trúng cache 60%→100% */
   .chip.ca { --c: hsl(var(--h, 120) 75% 42%); color: color-mix(in srgb, var(--c) 65%, var(--fg)); background: color-mix(in srgb, var(--c) 25%, transparent); }
   .chip.out { color: var(--purple); background: color-mix(in srgb, var(--purple) var(--a, 11%), transparent); }
-  .step-grid { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 4px; margin-top: 5px; }
+  .step-grid { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 4px; margin-top: 4px; }
   .step-grid .chip { justify-content: center; white-space: nowrap; padding: 2px 4px; }
   .tokbar { display: flex; height: 4px; border-radius: 3px; overflow: hidden; margin-top: 6px; background: var(--line); }
   .tokbar i { display: block; height: 100%; }
@@ -365,7 +368,7 @@
   }
   .tag.sa { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 35%, var(--line)); background: color-mix(in srgb, var(--purple) 10%, transparent); }
   .step-detail {
-    margin-top: 7px; padding: 8px 9px; border-radius: 8px; font-size: 11.5px; font-weight: 500;
+    margin-top: 5px; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; font-weight: 500;
     background: var(--card-hi); border: 1px solid var(--line); line-height: 1.5;
   }
   .bill-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 5px; }
@@ -374,36 +377,37 @@
   /* Simple rows for Turns / Models / Tools */
   .list-row {
     display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
-    padding: 8px 4px; border-bottom: 1px solid var(--line);
+    padding: 6px 4px; border-bottom: 1px solid var(--line);
   }
   .list-main { min-width: 0; flex: 1; }
   .list-title { font-size: 12.5px; font-weight: 500; word-break: break-word; }
   .list-sub { font-size: 11.5px; font-weight: 600; color: var(--dim); margin-top: 2px; }
   .list-right { text-align: right; flex: none; font-size: 12.5px; font-weight: 700; }
 
-  footer { margin-top: 14px; font-size: 11px; font-weight: 600; color: var(--dim); display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
+  footer { margin-top: 10px; font-size: 11px; font-weight: 600; color: var(--dim); display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
   /* Layout rộng (khung >= 640px): tiêu đề full-width, cột trái = sức khỏe + KPI, cột phải = biểu đồ + danh sách */
   .col-l, .col-r { min-width: 0; }
   @media (min-width: 640px) {
     body { font-size: 13.5px; }
-    main { max-width: none; padding: 16px 22px 28px; }
-    .dash { display: grid; grid-template-columns: minmax(270px, 330px) minmax(0, 1fr); gap: 0 20px; align-items: start; }
+    main { max-width: none; padding: 12px 18px 20px; }
+    .dash { display: grid; grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); gap: 0 18px; align-items: start; }
     .top, .dash > footer { grid-column: 1 / -1; }
-    .top { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .top { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
     .col-l { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 0 2px 2px 0; }
     .col-l > .hero, .charts-grid { margin-top: 0; }
-    .title { font-size: 18px; }
-    .meta-row, .meta-row .pill { font-size: 12px; }
-    .box { padding: 14px 16px; }
-    .box + .box { margin-top: 12px; }
-    .chart-title { font-size: 13.5px; }
-    .chart-legend { font-size: 11.5px; }
+    .title { font-size: 17px; }
+    .meta-row, .meta-row .pill { font-size: 11.5px; }
+    .box { padding: 10px 12px; }
+    .box + .box { margin-top: 10px; }
+    .chart-title { font-size: 12.5px; }
+    .chart-legend { font-size: 11px; }
     .chart-svg { max-height: none; }
-    .krow { grid-template-columns: 72px auto 1fr; padding: 7px 0; }
-    .kv { font-size: 18px; }
-    .tabs { margin-top: 14px; }
-    .tab { font-size: 12px; padding: 6px 6px; }
-    .step-item { padding: 10px 10px; }
+    .krow { grid-template-columns: 72px auto 1fr; padding: 5px 0; }
+    .kv { font-size: 17.5px; }
+    .tabs-wrap { position: sticky; top: 0; z-index: 15; background: var(--bg); padding: 6px 0 4px; margin-top: 2px; }
+    .tab { font-size: 12px; padding: 5px 6px; }
+    .step-item { padding: 7px 8px; }
+    .list-row { padding: 6px 4px; }
   }
 </style>
 </head>
@@ -470,6 +474,14 @@
     if (sec < 3600) return `${Math.floor(sec / 60)}p ${sec % 60}s`;
     if (sec < 86400) return `${Math.floor(sec / 3600)}g ${Math.floor((sec % 3600) / 60)}p`;
     return `${Math.floor(sec / 86400)} ngày`;
+  }
+  function niceStep(raw) {
+    if (!(raw > 0)) return 1;
+    const exp = Math.floor(Math.log10(raw));
+    const base = Math.pow(10, exp);
+    const f = raw / base;
+    const nf = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(x => f <= x + 1e-9) || 10;
+    return nf * base;
   }
   const WARM_PROFILES = [
     {
@@ -557,7 +569,8 @@
     }
     const padL = 46, padR = 10, padT = 13, padB = 22;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const maxStep = Math.max(...steps.map(s => Number(s.cost || 0)), 0.0001);
+    const maxStepRaw = Math.max(...steps.map(s => Number(s.cost || 0)), 0.0001);
+    const maxStep = niceStep(maxStepRaw / 4) * 4;
     const maxCum = Math.max(Number(steps[steps.length - 1].cum_cost || 0), 0.0001);
     const topCost = Math.max(...steps.map(s => Number(s.cost || 0)), 0);
 
@@ -634,7 +647,8 @@
     const padL = 44, padR = 10, padT = 13, padB = 22;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const totals = steps.map(s => Number(s.cached_tokens || 0) + Number(s.uncached_input_tokens || 0) + Number(s.output_tokens || 0));
-    const maxV = Math.max(...totals, 1);
+    const rawMax = Math.max(...totals, 1);
+    const maxV = niceStep(rawMax / 4) * 4;
     const crit = Number(ctxCrit || 200000);
     const warn = Math.round(crit * 0.75);
 
@@ -645,7 +659,7 @@
       parts.push(`<text x="${padL - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--dim)" font-size="10.5" font-weight="700" class="num">${fmtTok(maxV * r)}</text>`);
     }
 
-    if (maxV >= warn * 0.73) {
+    if (rawMax >= warn * 0.73) {
       [[warn, 'var(--amber)', fmtTok(warn)], [crit, 'var(--rose)', fmtTok(crit)]].forEach(([lvl, col, lbl]) => {
         if (lvl <= maxV * 1.05) {
           const y = padT + plotH - Math.min(1, lvl / maxV) * plotH;
@@ -907,8 +921,9 @@
             <div class="chart-legend num">
               <span><i class="chart-dot" style="background:var(--blue)"></i>Mới</span>
               <span><i class="chart-dot" style="background:var(--cyan)"></i>Cache</span>
-              <span><i class="chart-dot" style="background:var(--purple)"></i>Output</span>
-
+              <span><i class="chart-dot" style="background:var(--purple)"></i>Out</span>
+              <span><i class="chart-line dash"></i>Lũy kế</span>
+              <span><i class="chart-line" style="background:var(--amber)"></i>TB</span>
             </div>
           </div>
           <div class="chart-wrap" data-chart="cost"></div>
@@ -961,11 +976,11 @@
         </div>
       </div>
 
-      <div class="tabs">
+      <div class="tabs-wrap"><div class="tabs">
         <button class="tab ${activeTab === 'steps' ? 'active' : ''}" data-tab="steps">Từng bước (${modelStepCount})</button>
         <button class="tab ${activeTab === 'turns' ? 'active' : ''}" data-tab="turns">Lượt hỏi (${report.user_turn_count})</button>
         <button class="tab ${activeTab === 'models' ? 'active' : ''}" data-tab="models">Model & Tool</button>
-      </div>
+      </div></div>
       <div id="tabBody">${tabBody}</div>
 
       </div>
@@ -1010,7 +1025,7 @@
       const w = Math.round(el.clientWidth);
       if (!w) return;
       const W = wide ? w : 310;
-      const H = wide ? Math.round(Math.max(cost ? 220 : 170, Math.min(cost ? 420 : 280, window.innerHeight * (cost ? 0.42 : 0.3)))) : 148;
+      const H = wide ? Math.round(Math.max(158, Math.min(190, window.innerHeight * 0.24))) : 140;
       const key = W + 'x' + H;
       if (el.dataset.size === key) return;
       el.dataset.size = key;
