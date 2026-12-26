@@ -181,8 +181,8 @@
   .meta-row { margin-top: 4px; gap: 4px 6px; font-size: 11px; }
   .meta-row .pill { padding: 1px 7px; font-size: 11px; }
   .kpilist .bar-track { height: 7px; }
-  .trend-fold { margin-top: 4px; }
-  .trend-fold > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; padding: 3px 2px; list-style-position: inside; }
+  .trend-fold { margin-top: 2px; }
+  .trend-fold > summary { cursor: pointer; font-size: 10.5px; font-weight: 600; padding: 2px 2px; list-style-position: inside; }
   .trend-fold .trend-strip { margin-top: 4px; }
   .kpis {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
@@ -219,7 +219,7 @@
 
   /* Cost composition bar */
   .box {
-    margin-top: 10px; padding: 11px 12px; border-radius: 12px;
+    margin-top: 10px; padding: 8px 10px; border-radius: 12px;
     background: var(--surface); border: 1px solid var(--line);
     box-shadow: var(--shadow);
   }
@@ -240,22 +240,22 @@
   .dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
 
   /* Chart */
-  .charts-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; align-items: stretch; }
-  @media (min-width: 960px) { .charts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .charts-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 8px; align-items: stretch; }
+  @media (min-width: 960px) { .charts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
   .charts-grid .box { margin-top: 0; }
   .chart-hdr {
-    display: flex; align-items: center; justify-content: space-between; gap: 4px 8px;
-    flex-wrap: wrap; margin-bottom: 4px;
+    display: flex; align-items: center; justify-content: space-between; gap: 3px 6px;
+    flex-wrap: wrap; margin-bottom: 2px;
   }
-  .chart-title { font-size: 12px; font-weight: 700; color: var(--fg); letter-spacing: -.01em; }
-  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 10.5px; font-weight: 600; color: var(--dim); }
+  .chart-title { font-size: 11.5px; font-weight: 700; color: var(--fg); letter-spacing: -.01em; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 3px 6px; font-size: 10px; font-weight: 600; color: var(--dim); }
   .chart-legend span { display: inline-flex; align-items: center; gap: 4px; }
   .chart-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .chart-line { width: 12px; height: 2px; border-radius: 2px; display: inline-block; flex: none; }
   .chart-line.dash { background: repeating-linear-gradient(90deg, var(--green) 0 3px, transparent 3px 5px); }
   .chart-wrap { width: 100%; overflow: hidden; }
   .chart-svg { width: 100%; height: auto; max-height: 200px; display: block; }
-  .chart-note { font-size: 10.5px; font-weight: 500; color: var(--dim); margin-top: 3px; line-height: 1.4; }
+  .chart-note { font-size: 10px; font-weight: 500; color: var(--dim); margin-top: 2px; line-height: 1.4; }
   .chart-tooltip {
     position: fixed; pointer-events: none; z-index: 90; display: none;
     background: color-mix(in srgb, var(--surface) 94%, transparent);
@@ -268,7 +268,7 @@
   }
   .tt-row { display: flex; justify-content: space-between; gap: 10px; }
   .trend-strip {
-    margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line);
+    margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--line);
     font-size: 11.5px; font-weight: 600;
   }
   .trend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -299,16 +299,43 @@
   .trend-cell.trend-main .val { color: var(--tc, var(--fg)); }
   .trend-cell .sub { font-size: 10.5px; font-weight: 600; color: var(--dim); margin-top: 3px; line-height: 1.3; }
 
-  @media (max-width: 390px) {
-    main { padding: 10px 8px 20px; }
-    .kpi { padding: 9px 9px; }
-    .box { padding: 10px 10px; }
+  @media (max-width: 420px) {
+    main { padding: 8px 8px 16px; }
+    .title { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta-row { margin-top: 3px; font-size: 10.5px; gap: 3px 5px; }
+    .meta-row .pill { padding: 1px 6px; font-size: 10.5px; }
+    .warm-banner { margin-top: 6px; }
+    .warm-banner.warm-ok { padding: 4px 8px; font-size: 10.5px; }
+    .hero { margin-top: 8px; padding: 7px 9px; gap: 9px; border-radius: 10px; }
+    .ring-wrap { width: 46px; height: 46px; }
+    .ring-wrap svg { width: 100%; height: 100%; }
+    .ring-val { font-size: 13.5px; }
+    .opt-top { gap: 5px; }
+    .opt-badge { font-size: 10.5px; padding: 1px 7px; }
+    .opt-reason { margin-top: 3px; font-size: 11px; line-height: 1.35; }
+    .kpilist { margin-top: 6px; padding: 2px 8px 4px; border-radius: 10px; }
+    .krow { grid-template-columns: 56px auto 1fr; padding: 3px 0; gap: 4px; }
+    .kl { font-size: 10px; }
+    .kv { font-size: 15px; }
+    .ks { font-size: 10px; }
+    .kpilist .bar-track { height: 6px; }
+    .mini-bar { height: 4px; margin-top: 4px; }
+    .chart-hdr { margin-bottom: 2px; }
+    .chart-title { font-size: 11.5px; }
+    .chart-legend { font-size: 10px; gap: 2px 6px; }
+    .chart-note { font-size: 10px; }
+    .trend-fold { margin-top: 2px; }
+    .trend-fold > summary { font-size: 10px; padding: 2px 2px; }
+    .tab { font-size: 10.5px; padding: 4px 4px; }
+    .step-item { padding: 6px 6px; }
+    .step-top { font-size: 12px; }
+    .step-meta { font-size: 11px; margin-top: 2px; }
     .trend-cell { padding: 7px 8px; }
     .trend-cell .val { font-size: 12px; }
   }
 
   /* Segmented Tabs */
-  .tabs-wrap { margin-top: 10px; }
+  .tabs-wrap { position: sticky; top: 0; z-index: 15; background: var(--bg); padding: 4px 0 2px; margin-top: 2px; }
   .tabs {
     display: flex; flex-wrap: nowrap; gap: 2px; padding: 2px;
     background: var(--card-hi); border: 1px solid var(--line); border-radius: 10px;
@@ -567,7 +594,7 @@
     if (!steps || steps.length === 0) {
       return '<div class="dim" style="padding:18px 0;text-align:center">Chưa có dữ liệu chi phí từng bước.</div>';
     }
-    const padL = 46, padR = 10, padT = 13, padB = 22;
+    const padL = 46, padR = 10, padT = H < 130 ? 8 : 13, padB = H < 130 ? 18 : 22;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const maxStepRaw = Math.max(...steps.map(s => Number(s.cost || 0)), 0.0001);
     const maxStep = niceStep(maxStepRaw / 4) * 4;
@@ -644,7 +671,7 @@
     if (!steps || steps.length === 0) {
       return '<div class="dim" style="padding:18px 0;text-align:center">Chưa có dữ liệu ngữ cảnh từng bước.</div>';
     }
-    const padL = 44, padR = 10, padT = 13, padB = 22;
+    const padL = 44, padR = 10, padT = H < 130 ? 8 : 13, padB = H < 130 ? 18 : 22;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const totals = steps.map(s => Number(s.cached_tokens || 0) + Number(s.uncached_input_tokens || 0) + Number(s.output_tokens || 0));
     const rawMax = Math.max(...totals, 1);
@@ -860,7 +887,7 @@
     main.innerHTML = `
       <div class="dash"><div class="top">
       <div class="hdr">
-        <div class="title">${esc(report.title)}</div>
+        <div class="title" title="${esc(report.title)}">${esc(report.title)}</div>
         <div class="actions">
           <button id="btnCsv" title="Xuất bảng từng bước ra CSV">CSV</button>
           <button id="btnRef" title="Làm mới ngay">↻</button>
@@ -901,7 +928,7 @@
           ${pCa > 0.2 ? `<div class="bar-cache" style="width:${pCa.toFixed(1)}%"></div>` : ''}
           ${pOut > 0.2 ? `<div class="bar-out" style="width:${pOut.toFixed(1)}%"></div>` : ''}
         </div>
-        <div class="legend num" style="margin:4px 0 2px;gap:3px 10px;font-size:10.5px">
+        <div class="legend num" style="margin:3px 0 1px;gap:2px 8px;font-size:10px">
           <span><i class="dot" style="background:var(--blue)"></i>Mới ${fmtUsd(t.input_cost)} · ${Math.round(pIn)}%</span>
           <span><i class="dot" style="background:var(--cyan)"></i>Cache ${fmtUsd(t.cache_cost)} · ${Math.round(pCa)}%</span>
           <span><i class="dot" style="background:var(--purple)"></i>Out ${fmtUsd(t.output_cost)} · ${Math.round(pOut)}%</span>
@@ -934,7 +961,7 @@
             const arrow = ct.trend_state === 'up_fast' ? '↑' : ct.trend_state === 'up' ? '↗' : ct.trend_state === 'down' ? '↘' : '→';
             const slSign = ct.slope_per_step >= 0 ? '+' : '-';
             const pctSign = ct.half_change_pct >= 0 ? '+' : '';
-            const volPart = ct.volatility_label && ct.volatility_label !== ct.trend_label ? ` · ${esc(ct.volatility_label)}` : '';
+            const volPart = window.innerWidth > 420 && ct.volatility_label && ct.volatility_label !== ct.trend_label ? ` · ${esc(ct.volatility_label)}` : '';
             return `<details class="trend-fold"${trendOpen ? ' open' : ''}><summary class="num" style="color:${tColor}">${arrow} ${esc(ct.trend_label)} <b>${pctSign}${ct.half_change_pct}%</b> · TB ${fmtUsd(ct.mean_cost)}/bước${volPart}</summary><div class="trend-strip num">
               <div class="trend-grid">
                 <div class="trend-cell trend-main" style="--tc:${tColor}">
@@ -972,7 +999,7 @@
             </div>
           </div>
           <div class="chart-wrap" data-chart="ctx"></div>
-          <div class="chart-note">Vạch đứt 150K / 200K cảnh báo khi ngữ cảnh phình to làm chậm &amp; tăng chi phí mỗi lượt.</div>
+          <div class="chart-note">Vạch 150K / 200K: cảnh báo ngữ cảnh phình to.</div>
         </div>
       </div>
 
@@ -1025,7 +1052,7 @@
       const w = Math.round(el.clientWidth);
       if (!w) return;
       const W = wide ? w : 310;
-      const H = wide ? Math.round(Math.max(158, Math.min(190, window.innerHeight * 0.24))) : 140;
+      const H = wide ? Math.round(Math.max(158, Math.min(190, window.innerHeight * 0.24))) : 96;
       const key = W + 'x' + H;
       if (el.dataset.size === key) return;
       el.dataset.size = key;

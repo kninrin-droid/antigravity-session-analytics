@@ -1,7 +1,43 @@
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+
+const LAYOUT_FILE = process.env.AGY_SESSION_ANALYTICS_LAYOUT_FILE || join(
+  process.env.ANTIGRAVITY_GEMINI_DIR || join(homedir(), '.gemini'),
+  'antigravity', 'sidecar_data', 'antigravity-session-analytics', 'stats', 'data', 'layout.json',
+);
+
+function readLayout() {
+  try {
+    const data = JSON.parse(readFileSync(LAYOUT_FILE, 'utf8'));
+    if (data && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(data[k]))) {
+      return { x: Math.round(data.x), y: Math.round(data.y), w: Math.round(data.w), h: Math.round(data.h) };
+    }
+  } catch {}
+  return null;
+}
+
+function saveLayout(data) {
+  const valid = data && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(data[k]));
+  const layout = valid ? { x: Math.round(data.x), y: Math.round(data.y), w: Math.round(data.w), h: Math.round(data.h) } : null;
+  try {
+    mkdirSync(dirname(LAYOUT_FILE), { recursive: true });
+    writeFileSync(LAYOUT_FILE, JSON.stringify(layout || {}));
+  } catch {}
+  return layout;
+}
+
+function localCors(req) {
+  const origin = String(req.headers.origin || '');
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Vary': 'Origin',
+  };
+}
 
 function getDevToolsActivePortPath() {
   const envPath = process.env.ANTIGRAVITY_CDP_PORT_FILE || process.env.AGY_BROWSER_ACTIVE_PORT_FILE;
@@ -73,8 +109,8 @@ function cdpEvaluate(wsUrl, expression, timeoutMs = 3000) {
   });
 }
 
-function titlebarPageEntry(baseUrl) {
-  const VERSION = '3';
+function titlebarPageEntry(baseUrl, startedAt) {
+  const VERSION = '4';
   const prev = window.__agySessionAnalyticsTitlebar;
   if (prev && typeof prev.dispose === 'function') {
     try { prev.dispose(); } catch {}
@@ -99,6 +135,10 @@ function titlebarPageEntry(baseUrl) {
   let onResize = null;
   let compact = false;
   try { compact = localStorage.getItem(MODE_KEY) === 'compact'; } catch {}
+  let customLayout = null;
+  let interacting = false;
+  const LAYOUT_KEY = 'agy-sa-tb-layout';
+  const MIN_W = 300, MIN_H = 240;
 
   function getConversationId() {
     try {
@@ -169,7 +209,7 @@ function titlebarPageEntry(baseUrl) {
       #agy-sa-tb-popover {
         -webkit-app-region: no-drag;
         position: fixed; top: 40px; left: 300px; width: 380px; height: 600px;
-        z-index: 99999; border-radius: 12px; overflow: hidden;
+        z-index: 99999; border-radius: 12px; overflow: visible; box-sizing: border-box;
         display: flex; flex-direction: column;
         background: #18191c; color: #e5e7eb;
         border: 1px solid rgba(255, 255, 255, .14);
@@ -197,7 +237,26 @@ function titlebarPageEntry(baseUrl) {
         transition: background .15s ease;
       }
       .agy-sa-tb-icon-btn:hover { background: rgba(128, 128, 128, .2); }
-      .agy-sa-tb-frame { flex: 1; width: 100%; border: 0; background: transparent; }
+      .agy-sa-tb-inner { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow: hidden; border-radius: 11px; }
+      .agy-sa-tb-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: transparent; }
+      .agy-sa-tb-header { cursor: grab; user-select: none; }
+      #agy-sa-tb-popover.dragging .agy-sa-tb-header { cursor: grabbing; }
+      .agy-sa-tb-rz { position: absolute; z-index: 4; -webkit-app-region: no-drag; touch-action: none; }
+      .agy-sa-tb-rz.n { top: -3px; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+      .agy-sa-tb-rz.s { bottom: -3px; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+      .agy-sa-tb-rz.e { right: -3px; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+      .agy-sa-tb-rz.w { left: -3px; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+      .agy-sa-tb-rz.ne { top: -4px; right: -4px; width: 14px; height: 14px; cursor: nesw-resize; }
+      .agy-sa-tb-rz.nw { top: -4px; left: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
+      .agy-sa-tb-rz.se { bottom: -4px; right: -4px; width: 16px; height: 16px; cursor: nwse-resize; }
+      .agy-sa-tb-rz.sw { bottom: -4px; left: -4px; width: 14px; height: 14px; cursor: nesw-resize; }
+      .agy-sa-tb-rz.se::after {
+        content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px;
+        border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+        opacity: .4; pointer-events: none;
+      }
+      #agy-sa-tb-popover.dragging .agy-sa-tb-frame, #agy-sa-tb-popover.resizing .agy-sa-tb-frame { pointer-events: none; }
+      #agy-sa-tb-popover.dragging, #agy-sa-tb-popover.resizing { user-select: none; }
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -247,15 +306,25 @@ function titlebarPageEntry(baseUrl) {
     el.className = 'agy-sa-tb-popover';
     el.setAttribute('data-theme', theme);
     el.innerHTML =
-      '<div class="agy-sa-tb-header">' +
-        '<span class="agy-sa-tb-title">Phân tích phiên</span>' +
-        '<div class="agy-sa-tb-actions">' +
-          '<button type="button" class="agy-sa-tb-icon-btn" data-act="size"></button>' +
-          '<button type="button" class="agy-sa-tb-icon-btn" data-act="refresh" title="Làm mới" aria-label="Làm mới">↻</button>' +
-          '<button type="button" class="agy-sa-tb-icon-btn" data-act="close" title="Đóng" aria-label="Đóng">×</button>' +
+      '<div class="agy-sa-tb-inner">' +
+        '<div class="agy-sa-tb-header">' +
+          '<span class="agy-sa-tb-title">Phân tích phiên</span>' +
+          '<div class="agy-sa-tb-actions">' +
+            '<button type="button" class="agy-sa-tb-icon-btn" data-act="size"></button>' +
+            '<button type="button" class="agy-sa-tb-icon-btn" data-act="refresh" title="Làm mới" aria-label="Làm mới">↻</button>' +
+            '<button type="button" class="agy-sa-tb-icon-btn" data-act="close" title="Đóng" aria-label="Đóng">×</button>' +
+          '</div>' +
         '</div>' +
+        '<iframe class="agy-sa-tb-frame" src="' + buildUrl(cid, theme) + '" title="Phân tích phiên"></iframe>' +
       '</div>' +
-      '<iframe class="agy-sa-tb-frame" style="flex:1;width:100%;border:0;" src="' + buildUrl(cid, theme) + '" title="Phân tích phiên"></iframe>';
+      ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<div class="agy-sa-tb-rz ${d}" data-dir="${d}"></div>`).join('');
+    el.querySelector('.agy-sa-tb-header')?.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      startInteraction(e, 'drag');
+    });
+    el.querySelectorAll('.agy-sa-tb-rz').forEach((h) => {
+      h.addEventListener('pointerdown', (e) => startInteraction(e, h.dataset.dir));
+    });
     el.querySelector('[data-act="refresh"]')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -278,6 +347,8 @@ function titlebarPageEntry(baseUrl) {
       e.stopPropagation();
       compact = !compact;
       try { localStorage.setItem(MODE_KEY, compact ? 'compact' : 'wide'); } catch {}
+      customLayout = null;
+      saveLayout(null);
       syncSizeBtn();
       layoutPopover();
     });
@@ -289,13 +360,124 @@ function titlebarPageEntry(baseUrl) {
     return el;
   }
 
+  function normalizeLayout(l) {
+    if (!l || !['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(l[k])))) return null;
+    return {
+      x: Math.round(Number(l.x)), y: Math.round(Number(l.y)),
+      w: Math.max(MIN_W, Math.round(Number(l.w))), h: Math.max(MIN_H, Math.round(Number(l.h))),
+    };
+  }
+
+  function clampLayout(l) {
+    const W = innerWidth, H = innerHeight;
+    const w = Math.min(l.w, Math.max(MIN_W, W - 8));
+    const h = Math.min(l.h, Math.max(MIN_H, H - 8));
+    const x = Math.min(Math.max(l.x, 0), Math.max(0, W - w));
+    const y = Math.min(Math.max(l.y, 0), Math.max(0, H - h));
+    return { x, y, w, h };
+  }
+
+  function applyLayout(l) {
+    if (!popoverEl) return;
+    const s = popoverEl.style;
+    s.left = l.x + 'px'; s.top = l.y + 'px'; s.width = l.w + 'px'; s.height = l.h + 'px';
+  }
+
+  function saveLayout(l) {
+    try {
+      if (l) localStorage.setItem(LAYOUT_KEY, JSON.stringify(l));
+      else localStorage.removeItem(LAYOUT_KEY);
+    } catch {}
+    try {
+      fetch(baseUrl + '/api/layout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(l || {}),
+      }).catch(() => {});
+    } catch {}
+  }
+
+  function loadSavedLayout() {
+    try {
+      const cached = normalizeLayout(JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'));
+      if (cached) {
+        customLayout = cached;
+        if (popoverEl) layoutPopover();
+      }
+    } catch {}
+    try {
+      fetch(baseUrl + '/api/layout', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const l = normalizeLayout(data);
+          if (l) {
+            customLayout = l;
+            try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch {}
+            if (popoverEl) layoutPopover();
+          } else if (customLayout) {
+            saveLayout(customLayout);
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }
+
+  function startInteraction(e, kind) {
+    if (!popoverEl || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const el = popoverEl;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = el.getBoundingClientRect();
+    const start = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, w: rect.width, h: rect.height };
+    interacting = true;
+    el.classList.add(kind === 'drag' ? 'dragging' : 'resizing');
+    const onMove = (ev) => {
+      if (!popoverEl) return;
+      const W = innerWidth, H = innerHeight;
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      let x = start.left, y = start.top, w = start.w, h = start.h;
+      if (kind === 'drag') {
+        x = Math.min(Math.max(0, start.left + dx), Math.max(0, W - w));
+        y = Math.min(Math.max(0, start.top + dy), Math.max(0, H - h));
+      } else {
+        if (kind.includes('e')) w = Math.min(Math.max(MIN_W, start.w + dx), Math.max(MIN_W, W - start.left));
+        if (kind.includes('s')) h = Math.min(Math.max(MIN_H, start.h + dy), Math.max(MIN_H, H - start.top));
+        if (kind.includes('w')) {
+          const maxW = start.left + start.w;
+          const nw = Math.min(Math.max(MIN_W, start.w - dx), Math.max(MIN_W, maxW));
+          x = start.left + start.w - nw; w = nw;
+        }
+        if (kind.includes('n')) {
+          const maxH = start.top + start.h;
+          const nh = Math.min(Math.max(MIN_H, start.h - dy), Math.max(MIN_H, maxH));
+          y = start.top + start.h - nh; h = nh;
+        }
+      }
+      customLayout = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+      applyLayout(customLayout);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      interacting = false;
+      if (popoverEl) popoverEl.classList.remove('dragging', 'resizing');
+      if (customLayout) saveLayout(customLayout);
+    };
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+  }
+
   // Giả định DOM: cột chat chính là tổ tiên lớn nhất của phần tử ở (45%, 50%) có kích thước hợp lý; không tìm được thì dùng vị trí cố định.
   function layoutPopover() {
-    if (!popoverEl) return;
+    if (!popoverEl || interacting) return;
     const W = innerWidth, H = innerHeight;
     let x, y, w, h;
-    if (compact) {
-      w = Math.min(380, W - 24); x = W - 12 - w; y = 40; h = Math.min(680, H - 56);
+    if (customLayout) {
+      ({ x, y, w, h } = clampLayout(customLayout));
+    } else if (compact) {
+      w = Math.min(388, W - 16); x = W - 8 - w; y = 40; h = H - y - 16;
     } else {
       let best = null;
       try {
@@ -383,6 +565,7 @@ function titlebarPageEntry(baseUrl) {
     observer.observe(document.documentElement || document.body, { childList: true, subtree: true });
   } catch {}
   ensureButton();
+  loadSavedLayout();
 
   function dispose() {
     if (disposed) return;
@@ -405,13 +588,13 @@ function titlebarPageEntry(baseUrl) {
     }
   }
 
-  const api = { version: VERSION, baseUrl, dispose };
+  const api = { version: VERSION, baseUrl, startedAt: Number(startedAt) || 0, dispose };
   window.__agySessionAnalyticsTitlebar = api;
   return api;
 }
 
-export function buildTitlebarScript(baseUrl) {
-  return `(${titlebarPageEntry.toString()})(${JSON.stringify(String(baseUrl))});`;
+export function buildTitlebarScript(baseUrl, startedAt = 0) {
+  return `(${titlebarPageEntry.toString()})(${JSON.stringify(String(baseUrl))}, ${Number(startedAt) || 0});`;
 }
 
 function isEligibleTarget(t, localPort) {
@@ -424,15 +607,60 @@ function isEligibleTarget(t, localPort) {
 
 export function startTitlebarBridge({ getHtml, getSessionReport }) {
   let stopped = false;
+  const startedAt = Date.now();
   let localPort = null;
+  let baseUrl = '';
   let pollTimer = null;
   let polling = false;
   const injected = new Map(); // targetId -> wsUrl
+
+  async function isBridgeAlive(url) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(String(url || ''))) return false;
+    try {
+      const res = await fetch(url + '/', { method: 'HEAD', signal: AbortSignal.timeout(1500) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
 
   const server = createServer(async (req, res) => {
     try {
       const method = req.method || 'GET';
       const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (method === 'OPTIONS') {
+        res.writeHead(204, localCors(req));
+        res.end();
+        return;
+      }
+      if (url.pathname === '/api/layout') {
+        const cors = localCors(req);
+        if (method === 'GET' || method === 'HEAD') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors });
+          res.end(method === 'HEAD' ? undefined : JSON.stringify(readLayout()));
+          return;
+        }
+        if (method === 'POST') {
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > 4096) {
+              res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', ...cors });
+              res.end(JSON.stringify({ error: 'too-large' }));
+              return;
+            }
+          }
+          let data = null;
+          try { data = body ? JSON.parse(body) : null; } catch {}
+          const layout = saveLayout(data);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors });
+          res.end(JSON.stringify({ ok: true, layout }));
+          return;
+        }
+        res.writeHead(405, { ...cors });
+        res.end();
+        return;
+      }
       if (method !== 'GET' && method !== 'HEAD') {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');
@@ -488,8 +716,8 @@ export function startTitlebarBridge({ getHtml, getSessionReport }) {
   const runDispose = () => {
     const targets = [...injected.values()];
     injected.clear();
-    if (!targets.length) return;
-    const expr = 'window.__agySessionAnalyticsTitlebar?.dispose?.(); true;';
+    if (!targets.length || !baseUrl) return;
+    const expr = `(() => { const api = window.__agySessionAnalyticsTitlebar; if (api && api.baseUrl === ${JSON.stringify(baseUrl)}) api.dispose?.(); return true; })()`;
     for (const wsUrl of targets) {
       cdpEvaluate(wsUrl, expr, 1500).catch(() => {});
     }
@@ -510,16 +738,33 @@ export function startTitlebarBridge({ getHtml, getSessionReport }) {
       if (!res.ok) return;
       const list = await res.json();
       if (!Array.isArray(list)) return;
-      const baseUrl = `http://127.0.0.1:${localPort}`;
-      const script = buildTitlebarScript(baseUrl);
-      const checkExpr = `window.__agySessionAnalyticsTitlebar?.version === '3' && window.__agySessionAnalyticsTitlebar?.baseUrl === ${JSON.stringify(baseUrl)}`;
-      const evalExpr = `(() => { if (${checkExpr}) return 'ok'; ${script} return 'injected'; })()`;
+      if (!baseUrl) return;
+      const script = buildTitlebarScript(baseUrl, startedAt);
+      const stateExpr = `(() => {
+        const api = window.__agySessionAnalyticsTitlebar;
+        if (!api) return { state: 'none' };
+        if (api.baseUrl === ${JSON.stringify(baseUrl)}) return { state: 'mine' };
+        return { state: 'other', baseUrl: String(api.baseUrl || ''), startedAt: Number(api.startedAt || 0) };
+      })()`;
+      const evalExpr = `(() => { ${script} return 'injected'; })()`;
       const targets = list.filter((t) => isEligibleTarget(t, localPort));
       const activeIds = new Set();
       for (const t of targets) {
         if (stopped) return;
         const id = String(t.id || t.webSocketDebuggerUrl);
         activeIds.add(id);
+        const st = await cdpEvaluate(t.webSocketDebuggerUrl, stateExpr, 3000);
+        if (!st.ok) continue;
+        const cur = st.value || {};
+        if (cur.state === 'mine') {
+          injected.set(id, t.webSocketDebuggerUrl);
+          continue;
+        }
+        // Tránh nhiều instance sidecar tranh nhau ghi đè titlebar; bản mới hơn tiếp quản một lần rồi giữ ổn định.
+        if (cur.state === 'other' && Number(cur.startedAt || 0) >= startedAt && await isBridgeAlive(cur.baseUrl)) {
+          injected.delete(id);
+          continue;
+        }
         const result = await cdpEvaluate(t.webSocketDebuggerUrl, evalExpr, 3000);
         if (result.ok) injected.set(id, t.webSocketDebuggerUrl);
       }
@@ -540,6 +785,7 @@ export function startTitlebarBridge({ getHtml, getSessionReport }) {
     }
     localPort = server.address()?.port || null;
     if (localPort) {
+      baseUrl = `http://127.0.0.1:${localPort}`;
       poll();
       pollTimer = setInterval(poll, 5000);
     }
